@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function install(page: Page, appearance: string) {
+async function install(page: Page, appearance: string, role: 'ADMIN' | 'MINISTER' = 'ADMIN') {
   const writes: Array<{path: string; body: any}> = [];
   let record = { id: 1, userId: 2, userRole: 'MEMBER', name: '示例成员', studentNo: '20260001', dutyDate: '2026-09-12', checkInTime: '2026-09-12T09:00:00', checkOutTime: '2026-09-12T12:00:00', checkInStatus: 'PENDING', checkOutStatus: 'PENDING', effectiveStatus: 'PENDING', durationMinutes: 180 };
   let removed = false, failReview = true;
@@ -25,7 +25,9 @@ async function install(page: Page, appearance: string) {
     if (path === '/api/public/appearance') return json({appearance,version:1});
     if (path === '/api/access/context') return json({mode:'LOCAL',kioskAvailable:true,allowedRemoteRoles:[]});
     if (path === '/api/setup/status') return json({initialized:true});
-    if (path === '/api/auth/me') return json({id:9,name:'演示管理员',role:'ADMIN',studentNo:'demo-admin',mustChangePassword:false});
+    if (path === '/api/auth/me') return json(role === 'MINISTER'
+      ? {id:9,name:'示例部长',role,studentNo:'demo-minister',mustChangePassword:false}
+      : {id:9,name:'演示管理员',role,studentNo:'demo-admin',mustChangePassword:false});
     if (path === '/api/attendance/page') return json({items:removed?[]:[record],total:removed?0:1,page:1,pageSize:20});
     if (path === '/api/attendance/reviews/pending') {
       const count = [record.checkInStatus,record.checkOutStatus].filter(s=>s==='PENDING').length;
@@ -125,6 +127,71 @@ test('horizontal selection follows data center tabs and respects reduced motion'
   await expect(mark).toHaveAttribute('data-horizontal-mark','import');
   await expect(mark).not.toHaveAttribute('data-tested-horizontal',/slide|fade/);
   await expect(mark).toHaveCSS('opacity','1');
+});
+
+test('data center and backups slide as separate sidebar entries', async ({page}) => {
+  const writes = await install(page, 'CLASSIC');
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.setViewportSize({width:1440,height:900});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.route('**/api/maintenance/summary', route => route.fulfill({json:{datasets:[],backups:{count:0,totalSize:0}}}));
+  await page.addInitScript(() => {
+    const start = document.startViewTransition.bind(document);
+    document.startViewTransition = update => {
+      const root = document.documentElement;
+      const slide = start(() => {
+        root.dataset.slideSource = document.querySelector('.overview-page-heading h1')?.id;
+        return update();
+      });
+      void slide.ready.then(() => {
+        root.dataset.slideDirection = root.dataset.workspaceSlide;
+        root.dataset.slideAnimations = document.getAnimations()
+          .filter((animation): animation is CSSAnimation => animation instanceof CSSAnimation)
+          .map(animation => animation.animationName)
+          .filter(name => name.startsWith('workspace-slide-')).sort().join(' ');
+      }, () => {});
+      return slide;
+    };
+  });
+  await page.goto('/#/admin/data?tab=export');
+
+  const html = page.locator('html');
+  const sidebar = page.getByRole('navigation', {name:'功能菜单'});
+  const backup = sidebar.getByRole('link', {name:'备份与恢复',exact:true});
+  await backup.click();
+  await expect(backup).toHaveAttribute('aria-current','page');
+  await expect(html).toHaveAttribute('data-slide-source','data-export-title');
+  await expect(html).toHaveAttribute('data-slide-direction','forward');
+  await expect(html).toHaveAttribute('data-slide-animations','workspace-slide-in workspace-slide-out');
+  await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+
+  await page.goBack();
+  await expect(page.locator('#data-export-title')).toBeVisible();
+  await expect(html).toHaveAttribute('data-slide-source','data-backups-title');
+  await expect(html).toHaveAttribute('data-slide-direction','backward');
+  await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+
+  await html.evaluate(element => element.removeAttribute('data-slide-direction'));
+  await page.getByRole('link', {name:'数据导入',exact:true}).click();
+  await expect(page.locator('#data-import-title')).toBeVisible();
+  await expect(html).not.toHaveAttribute('data-slide-direction', /./);
+
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await backup.click();
+  await expect(page.locator('#data-panel-backups')).toBeVisible();
+  await expect(html).not.toHaveAttribute('data-slide-direction', /./);
+
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.route(/\/api\/logs\?/, route => route.fulfill({json:{items:[],total:0,page:1,pageSize:20}}));
+  await sidebar.getByRole('link', {name:'操作日志',exact:true}).click();
+  await expect(page.getByRole('heading', {name:'操作日志',exact:true})).toBeVisible();
+  await expect(html).toHaveAttribute('data-slide-source','data-backups-title');
+  await expect(html).toHaveAttribute('data-slide-direction','forward');
+  await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+  expect(errors).toHaveLength(0);
+  expect(writes).toHaveLength(0);
 });
 
 test('horizontal selection moves immediately and statistics keep the last loaded result during rapid changes', async ({page}) => {
@@ -268,6 +335,54 @@ test('sidebar selection slides within a group and hands off across groups', asyn
   await expect(page.getByRole('button',{name:'打开功能菜单'})).toHaveAttribute('aria-expanded','false');
   expect(writes).toHaveLength(0);
 });
+
+for (const [appearance, reducedMotion] of [['CLASSIC', 'no-preference'], ['SPATIAL', 'reduce']] as const) {
+  test(`minister can leave skill assessments with ${appearance} and ${reducedMotion} motion`, async ({page}) => {
+    const writes = await install(page, appearance, 'MINISTER');
+    await page.emulateMedia({reducedMotion});
+    await page.route('**/api/skill-assessments/today', route => route.fulfill({json:{
+      date:'2026-12-02',items:[{id:2,name:'示例成员',studentNo:'20260001',
+        disassemblyAssessment:'NOT_PASSED',osReinstallAssessment:'NOT_PASSED'}],
+    }}));
+    await page.goto('/#/admin/today');
+
+    const nav = page.getByRole('navigation', {name:'功能菜单'});
+    const assessments = nav.getByRole('link', {name:'技能考核',exact:true});
+    const register = page.getByRole('button', {name:'登记 示例成员 的考核结果'});
+    const html = page.locator('html');
+    for (const destination of ['签到审核', '值班记录']) {
+      await assessments.click();
+      await expect(register).toBeVisible();
+      await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+      const link = nav.getByRole('link', {name:destination,exact:true});
+      await link.click();
+      await expect(page.getByRole('heading', {name:destination,exact:true})).toBeVisible();
+      await expect(link).toHaveAttribute('aria-current','page');
+      await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+    }
+
+    await assessments.click();
+    await expect(register).toBeVisible();
+    await expect(html).not.toHaveAttribute('data-workspace-slide', /./);
+    await register.click();
+    const editor = page.getByRole('dialog', {name:'登记考核结果'});
+    const result = editor.getByLabel('拆机考核');
+    await result.selectOption('PASSED');
+    await editor.getByRole('button', {name:'取消',exact:true}).click();
+    const confirm = page.getByRole('dialog', {name:'放弃未保存修改'});
+    await confirm.getByRole('button', {name:'取消',exact:true}).click();
+    await expect(result).toHaveValue('PASSED');
+    await editor.getByRole('button', {name:'取消',exact:true}).click();
+    await confirm.getByRole('button', {name:'放弃修改',exact:true}).click();
+    await expect(editor).toBeHidden();
+    await expect(confirm).toBeHidden();
+    await register.click();
+    await expect(result).toHaveValue('NOT_PASSED');
+    await editor.getByRole('button', {name:'取消',exact:true}).click();
+    await expect(editor).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+}
 
 test('today layers its motion and keeps unchanged counts and the roster scroll on refresh', async ({page}) => {
   const writes = await install(page,'CLASSIC');

@@ -3,7 +3,7 @@
     class="data-center-page system-workspace"
     :data-unified="tab === 'import' || tab === 'export' ? 'true' : undefined"
     :class="{ 'overview-import': tab === 'import', 'overview-export': tab === 'export', 'overview-backups backup-workspace': tab === 'backups', 'overview-recycle': tab === 'recycle', 'data-finish-workspace': tab === 'recycle' }"
-    :current-page="tab === 'recycle' ? 'repairs' : tab === 'import' || tab === 'export' ? 'data-center' : tab">
+    :current-page="currentPage">
     <template #heading>
       <h1 :id="`data-${tab}-title`" tabindex="-1">{{ tab === 'import' || tab === 'export' ? '数据中心' : tab === 'backups' ? '备份与恢复' : '维修回收站' }}</h1>
       <nav v-if="tab === 'import' || tab === 'export'" ref="modeSwitch" class="data-center-subpages data-mode-switch horizontal-selection" aria-label="数据中心操作模式">
@@ -18,35 +18,36 @@
       <button class="button secondary small" type="button" @click="retryActiveTab">重试</button>
     </div>
 
-    <Transition name="data-panel-swap" mode="out-in">
-    <DataImportWorkspace v-if="tab === 'import'" />
-    <section
-      v-else-if="tab === 'export'"
-      id="data-panel-export"
-      class="data-tab-panel"
-      role="region"
-      aria-labelledby="data-export-title"
-      tabindex="0"
-    >
-      <DataExportWorkspace
-        :options="options"
-        :request="request"
-        :preview="preview"
-        :date-error="exportDateError"
-        :action-error="exportActionError"
-        :route-source="exportRouteSource"
-        :preview-pending="actions.isPending('preview')"
-        :export-pending="actions.isPending('export')"
-        @select-source="selectSource"
-        @update-filter="updateFilter"
-        @update-filename="request.filename = $event"
-        @toggle-field="toggleField"
-        @toggle-all="toggleAll"
-        @reset-filters="resetFilters"
-        @preview="makePreview"
-        @export="exportCustom"
-      />
-    </section>
+    <Transition v-if="currentPage === 'data-center'" name="data-panel-swap" mode="out-in">
+      <DataImportWorkspace v-if="tab === 'import'" />
+      <section
+        v-else
+        id="data-panel-export"
+        class="data-tab-panel"
+        role="region"
+        aria-labelledby="data-export-title"
+        tabindex="0"
+      >
+        <DataExportWorkspace
+          :options="options"
+          :request="request"
+          :preview="preview"
+          :date-error="exportDateError"
+          :action-error="exportActionError"
+          :route-source="exportRouteSource"
+          :preview-pending="actions.isPending('preview')"
+          :export-pending="actions.isPending('export')"
+          @select-source="selectSource"
+          @update-filter="updateFilter"
+          @update-filename="request.filename = $event"
+          @toggle-field="toggleField"
+          @toggle-all="toggleAll"
+          @reset-filters="resetFilters"
+          @preview="makePreview"
+          @export="exportCustom"
+        />
+      </section>
+    </Transition>
 
     <section
       v-else-if="tab === 'backups'"
@@ -89,7 +90,6 @@
         @request-purge="purgeTarget = $event"
       />
     </section>
-    </Transition>
 
     <ConfirmDialog :error="actionError"
       :open="createBackupOpen"
@@ -149,6 +149,7 @@ import { useDataCenterWorkspace } from "../../features/maintenance/useDataCenter
 const {
   actionError,
   tab,
+  currentPage,
   options,
   request,
   preview,

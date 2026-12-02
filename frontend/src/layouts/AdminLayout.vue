@@ -10,12 +10,19 @@
 import { nextTick, onBeforeUnmount, onMounted, provide } from "vue";
 import { RouterView } from "vue-router";
 import { sidebarHandoffKey, type SidebarHandoff } from "../app/adminNavigation";
+import { workspaceSlideKey } from "../shared/motion/workspaceSlide";
 
 const sidebarHandoff: SidebarHandoff = {};
 provide(sidebarHandoffKey, sidebarHandoff);
 const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 const root = document.documentElement;
 let activeSlide: ViewTransition | undefined;
+const currentPageSelector = '[data-nav-key][aria-current="page"]';
+
+provide(workspaceSlideKey, update => {
+  const from = root.querySelector<HTMLElement>(`.overview-navigation ${currentPageSelector}`)?.dataset.navKey;
+  return startSlide(from, update);
+});
 
 function stopSlide() {
   const previous = activeSlide;
@@ -25,22 +32,25 @@ function stopSlide() {
 }
 
 function changeWorkspace(shell: Element, done: () => void) {
-  stopSlide();
   const navigation = shell.querySelector<HTMLElement>(".overview-navigation");
-  const from = navigation?.querySelector<HTMLElement>('[data-nav-key][aria-current="page"]')?.dataset.navKey;
+  const from = navigation?.querySelector<HTMLElement>(currentPageSelector)?.dataset.navKey;
   sidebarHandoff.previous = from && navigation ? { page: from, scrollTop: navigation.scrollTop } : undefined;
   const content = shell.querySelector<HTMLElement>(".overview-content");
-  if (!from || !content || reducedMotion?.matches || document.hidden || !document.startViewTransition) {
-    // Vue must finish patching the out-in placeholder before mounting the destination.
-    queueMicrotask(done);
+  if (startSlide(content ? from : undefined, done) && content) {
+    content.inert = true;
     return;
   }
+  // Vue must finish patching the out-in placeholder before mounting the destination.
+  queueMicrotask(done);
+}
 
-  content.inert = true;
+function startSlide(from: string | undefined, update: () => void): boolean {
+  stopSlide();
+  if (!from || reducedMotion?.matches || document.hidden || !document.startViewTransition) return false;
   root.dataset.workspaceSlide = "pending";
   try {
     const slide = document.startViewTransition(async () => {
-      done();
+      update();
       await nextTick();
       if (activeSlide !== slide) return;
       const links = [...document.querySelectorAll<HTMLElement>(".overview-navigation [data-nav-key]")];
@@ -56,9 +66,10 @@ function changeWorkspace(shell: Element, done: () => void) {
     void slide.ready.catch(() => {});
     const clear = () => { if (activeSlide === slide) stopSlide(); };
     void slide.finished.then(clear, clear);
+    return true;
   } catch {
     stopSlide();
-    queueMicrotask(done);
+    return false;
   }
 }
 

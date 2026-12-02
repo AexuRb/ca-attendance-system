@@ -48,31 +48,31 @@
         </ul>
       </template>
     </section>
-  </ExpandedWorkspaceShell>
 
-  <ModalDialog :open="Boolean(editor)" title="登记考核结果" :busy="saveTask.busy.value"
-    :error="saveTask.error.value" @close="requestClose">
-    <dl v-if="editor" class="dialog-summary">
-      <div><dt>成员</dt><dd>{{ editor.member.name }}</dd></div>
-      <div><dt>学号</dt><dd>{{ editor.member.studentNo }}</dd></div>
-    </dl>
-    <form id="skill-assessment-form" class="form-grid two" @submit.prevent="save">
-      <label v-for="field in memberAssessments" :key="field.key" class="field">
-        <span>{{ field.label }}</span>
-        <select v-model="draft[field.key]" :name="field.key">
-          <option value="NOT_PASSED">未通过</option>
-          <option value="PASSED">通过</option>
-        </select>
-      </label>
-    </form>
-    <template #footer>
-      <button class="button secondary" type="button" :disabled="saveTask.busy.value" @click="requestClose">取消</button>
-      <button data-button-kind="action" class="button primary" type="submit" form="skill-assessment-form"
-        :disabled="!changed || saveTask.busy.value">保存结果</button>
-    </template>
-  </ModalDialog>
-  <ConfirmDialog :open="unsaved.confirmOpen.value" title="放弃未保存修改" message="考核结果尚未保存。"
-    confirm-label="放弃修改" @cancel="unsaved.cancel" @confirm="unsaved.discard" />
+    <ModalDialog :open="Boolean(editor)" title="登记考核结果" :busy="saveTask.busy.value"
+      :error="saveTask.error.value" @close="requestClose">
+      <dl v-if="editor" class="dialog-summary">
+        <div><dt>成员</dt><dd>{{ editor.member.name }}</dd></div>
+        <div><dt>学号</dt><dd>{{ editor.member.studentNo }}</dd></div>
+      </dl>
+      <form id="skill-assessment-form" class="form-grid two" @submit.prevent="save">
+        <label v-for="field in memberAssessments" :key="field.key" class="field">
+          <span>{{ field.label }}</span>
+          <select v-model="draft[field.key]" :name="field.key">
+            <option value="NOT_PASSED">未通过</option>
+            <option value="PASSED">通过</option>
+          </select>
+        </label>
+      </form>
+      <template #footer>
+        <button class="button secondary" type="button" :disabled="saveTask.busy.value" @click="requestClose">取消</button>
+        <button data-button-kind="action" class="button primary" type="submit" form="skill-assessment-form"
+          :disabled="!changed || saveTask.busy.value">保存结果</button>
+      </template>
+    </ModalDialog>
+    <ConfirmDialog :open="unsaved.confirmOpen.value" title="放弃未保存修改" message="考核结果尚未保存。"
+      confirm-label="放弃修改" @cancel="unsaved.cancel" @confirm="unsaved.discard" />
+  </ExpandedWorkspaceShell>
 </template>
 
 <script setup lang="ts">

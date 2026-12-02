@@ -1,0 +1,1 @@
+var e=Symbol(`workspaceSlide`);export{e as t};

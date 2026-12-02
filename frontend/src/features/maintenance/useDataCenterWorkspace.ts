@@ -1,10 +1,11 @@
-import { computed, nextTick, onMounted, reactive, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, reactive, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { api, del, downloadBlob, get, post } from "../../shared/api";
 import { useSession } from "../../app/session";
 import { useAsyncTask } from "../../shared/composables/useAsyncTask";
 import { useLatestRequest } from "../../shared/composables/useLatestRequest";
 import { usePendingActions } from "../../shared/composables/usePendingActions";
+import { workspaceSlideKey } from "../../shared/motion/workspaceSlide";
 import { dateRangeError } from "../../shared/validation/dateRange";
 import { backupFileError } from "../../shared/validation/fileValidation";
 import type { RestoreConfirmation } from "./restoreContacts";
@@ -22,6 +23,11 @@ import type {
 
 type DataCenterTab = "import" | "export" | "backups" | "recycle";
 
+function pageForTab(tab: DataCenterTab) {
+  if (tab === "import" || tab === "export") return "data-center";
+  return tab === "recycle" ? "repairs" : tab;
+}
+
 export function useDataCenterWorkspace() {
   const { user, expireSession } = useSession();
   const task = useAsyncTask();
@@ -33,6 +39,8 @@ export function useDataCenterWorkspace() {
   const route = useRoute();
   const router = useRouter();
   const tab = ref<DataCenterTab>(normalizedTab(route.query.tab));
+  const currentPage = computed(() => pageForTab(tab.value));
+  const slideWorkspace = inject(workspaceSlideKey, null);
   const options = reactive<ExportOptions>({ sources: [] });
   const request = reactive<ExportRequest>({
     source: "",
@@ -92,13 +100,21 @@ export function useDataCenterWorkspace() {
   watch(
     () => route.query.tab,
     (value) => {
+      if (route.name !== "data") return;
       const next = normalizedTab(value);
-      if (tab.value !== next) tab.value = next;
+      if (tab.value === next) return;
+      const samePage = currentPage.value === pageForTab(next);
+      const update = () => {
+        // The browser may run the snapshot callback after a newer navigation.
+        if (route.name !== "data" || normalizedTab(route.query.tab) !== next) return;
+        tab.value = next;
+      };
+      if (samePage || !slideWorkspace?.(update)) update();
     },
   );
 
-  watch(() => [route.query.tab, route.query.source, route.query.from, route.query.to, route.query.status], () => {
-    if (tab.value === "export" && options.sources.length) applyExportRoute();
+  watch(() => [tab.value, route.query.tab, route.query.source, route.query.from, route.query.to, route.query.status], () => {
+    if (tab.value === "export" && route.query.tab === "export" && options.sources.length) applyExportRoute();
   });
 
   watch(previewSelection, () => {
@@ -373,6 +389,7 @@ export function useDataCenterWorkspace() {
   return {
     actionError: task.error,
     tab,
+    currentPage,
     options,
     request,
     preview,
