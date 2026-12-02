@@ -1,6 +1,15 @@
 # 开发状态
 
 
+## 3.6.7 已发布至 GitHub（2026-12-02）
+
+[v3.6.7 Release](https://github.com/AexuRb/ca-attendance-system/releases/tag/v3.6.7) 已公开并设为最新版。标签与 `codex/release-3.6.7` 指向 `main` 上的发布提交 `0ea77a4b3835495d69678418366b91a662341106`。主分支 CI、候选分支 CI 和托管 Windows 打包均通过。[主分支 CI](https://github.com/AexuRb/ca-attendance-system/actions/runs/46786534197) · [候选 CI 和打包](https://github.com/AexuRb/ca-attendance-system/actions/runs/46785863012)
+
+本版修复技能考核离场白屏和数据中心与备份之间的推拉动效。Windows 安装版、便携版及 `SHA256SUMS.txt` 保存在 `release-artifacts/3.6.7/`。已核对 GitHub 资产状态、大小和 SHA-256，重新下载的校验文件与本地一致。发行包结构一致，`app.asar` 未含完整审计报告中的构建依赖。Maven Central 对托管运行器返回 429 后，GitHub CI 改用 Google Cloud 的 Central 镜像，依赖版本保持一致。
+
+Windows 10 成品启动、缩放、托盘恢复和退出通过，项目原库的业务表校验值一致。定向浏览器回归使用模拟接口。未实测 Windows 11、覆盖安装、空库初始化、完整备份恢复和性能基线。8080 继续使用项目原库，运行 3.6.7 发行包内的 JAR。证据在 `C:/Codex/tasks/release-367-20261202`。
+
+
 ## 数据中心与备份双向滑动已修复（2026-12-02，8080 待查看）
 
 数据中心与备份和恢复保留现有链接及页面状态，切换时使用与后台其他侧栏入口相同的垂直推拉。导入与导出仍保留横向选中和面板淡入淡出。减少动态效果时，侧栏切换直接显示目标内容。
