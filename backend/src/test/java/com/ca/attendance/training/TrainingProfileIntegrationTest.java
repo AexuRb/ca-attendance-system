@@ -55,7 +55,9 @@ class TrainingProfileIntegrationTest {
                 mock(OperationLogService.class),
                 new TrainingQueryService(jdbc),
                 new TrainingExcelExportService(),
-                new TrainingParticipantImportParser()
+                new TrainingParticipantImportParser(),
+                new org.springframework.transaction.support.TransactionTemplate(
+                        new org.springframework.jdbc.support.JdbcTransactionManager(jdbc.getDataSource()))
         );
     }
 

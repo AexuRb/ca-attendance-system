@@ -174,6 +174,7 @@ describe("private navigation session boundary", () => {
     previous.set("visit", "合成关键词");
     const session = useSession();
     session.state.user = { id: 1, role: "MEMBER", name: "合成成员", studentNo: "demo" };
+    (await import("../shared/api")).setToken("synthetic-old-token");
     if (action === "login") await session.login("demo", "synthetic");
     if (action === "initialize") await session.initialize("demo", "合成成员", "synthetic");
     if (action === "logout") {
@@ -195,6 +196,7 @@ describe("private navigation session boundary", () => {
     scope.set("visit", "合成关键词");
     const session = useSession();
     session.state.user = { id: 1, role: "ADMIN", name: "合成成员", studentNo: "demo" };
+    (await import("../shared/api")).setToken("synthetic-token");
     await session.refreshUser();
     expect(scope.get("visit")).toBe("合成关键词");
   });

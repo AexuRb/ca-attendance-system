@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 async function install(page: Page, appearance: string) {
   const writes: Array<{path: string; body: any}> = [];
-  let record = { id: 1, userId: 2, userRole: 'MEMBER', name: '示例成员', studentNo: '20260001', dutyDate: '2026-09-12', checkInTime: '2026-09-12T09:00:00', checkOutTime: '2026-09-12T12:00:00', checkInStatus: 'PENDING', checkOutStatus: 'PENDING', effectiveStatus: 'PENDING', durationMinutes: 180 };
+  let record = { id: 1, revision: 'fixture-revision', userId: 2, userRole: 'MEMBER', name: '示例成员', studentNo: '20260001', dutyDate: '2026-09-12', checkInTime: '2026-09-12T09:00:00', checkOutTime: '2026-09-12T12:00:00', checkInStatus: 'PENDING', checkOutStatus: 'PENDING', effectiveStatus: 'PENDING', durationMinutes: 180 };
   let removed = false, failReview = true;
   await page.addInitScript(() => localStorage.setItem('ca_attendance_token', 'daily-fictional-token'));
   await page.route('**/api/**', async route => {
@@ -417,7 +417,7 @@ for (const appearance of ['CLASSIC','EDITORIAL','SPATIAL']) {
     await dialog.getByLabel('签退时间',{exact:true}).fill('2026-09-12T12:30');
     await dialog.getByRole('button',{name:'保存',exact:true}).click();
     await expect(dialog).toBeHidden();
-    expect(writes[0]).toMatchObject({path:'/api/attendance/1/manual',body:{reason:'更正签到／签退时间',checkOutTime:'2026-09-12T12:30'}});
+    expect(writes[0]).toMatchObject({path:'/api/attendance/1/manual',body:{reason:'更正签到／签退时间',checkOutTime:'2026-09-12T12:30',revision:'fixture-revision'}});
     await expect(page.locator('time[title^="2026-09-12 12:30"]:visible')).toBeVisible();
     await page.getByRole('button',{name:'删除',exact:true}).click();
     await dialog.getByRole('button',{name:'取消'}).click();

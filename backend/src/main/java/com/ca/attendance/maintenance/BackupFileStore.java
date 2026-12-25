@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -39,15 +40,13 @@ final class BackupFileStore {
         try {
             Path directory = directory();
             Files.createDirectories(directory);
-            Path target = newBackupPath(directory);
-            Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
-            return new PendingBackup(temporary, target);
+            return reserveBackupPath(directory);
         } catch (IOException ex) {
             throw ApiException.badRequest("生成备份失败");
         }
     }
 
-    void publish(PendingBackup pending) throws IOException {
+    synchronized StoredBackup publish(PendingBackup pending) throws IOException {
         try {
             Files.move(pending.temporary(), pending.target(), StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {
@@ -58,6 +57,7 @@ final class BackupFileStore {
         } catch (RuntimeException ex) {
             logger.warn("备份已生成，但自动清理旧备份失败，将在下次备份时重试", ex);
         }
+        return describe(pending.target());
     }
 
     void discard(PendingBackup pending) {
@@ -199,11 +199,17 @@ final class BackupFileStore {
         return file;
     }
 
-    private Path newBackupPath(Path directory) {
+    private PendingBackup reserveBackupPath(Path directory) throws IOException {
         for (int attempt = 0; attempt < 10; attempt++) {
             Path target = directory.resolve("backup_" + LocalDateTime.now().format(FILENAME_TIME) + ".zip");
-            if (!Files.exists(target)) {
-                return target;
+            Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+            if (Files.notExists(target)) {
+                try {
+                    Files.createFile(temporary);
+                    return new PendingBackup(temporary, target);
+                } catch (FileAlreadyExistsException ignored) {
+                    // Another backup owns this name until publication or discard.
+                }
             }
             try {
                 Thread.sleep(5);

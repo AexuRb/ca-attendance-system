@@ -9,6 +9,7 @@ import com.ca.attendance.settings.DutyWeekdayService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 import java.math.*;
 import java.security.MessageDigest;
@@ -22,17 +23,19 @@ public class AttendanceLedgerService {
     private final DutyWeekdayService weekdays;
     private final OperationLogService logs;
     private final ObjectMapper json;
-    public AttendanceLedgerService(JdbcTemplate jdbc,DutyWeekdayService weekdays,OperationLogService logs,ObjectMapper json) {
+    private final TransactionOperations transactions;
+    public AttendanceLedgerService(JdbcTemplate jdbc,DutyWeekdayService weekdays,OperationLogService logs,ObjectMapper json,
+                                   TransactionOperations transactions) {
         this.jdbc=jdbc;this.weekdays=weekdays;this.logs=logs;this.json=json;
+        this.transactions = transactions;
     }
     @Transactional(readOnly=true)
     public Preview preview(Request request) {
         var model=prepare(request);
         return new Preview(model.document(),model.revision(),model.document().rows().stream().limit(50).toList());
     }
-    @Transactional
     public ExportFile export(Request request) {
-        var prepared=prepare(request);
+        var prepared=transactions.execute(status -> prepare(request));
         if(request.revision()==null||!request.revision().equals(prepared.revision()))throw ApiException.conflict("数据或值班日设置已变化，请重新生成预览");
         var doc=prepared.document();
         byte[] bytes=AttendanceLedgerWorkbook.write(doc);

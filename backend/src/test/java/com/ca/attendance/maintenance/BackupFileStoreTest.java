@@ -127,6 +127,24 @@ class BackupFileStoreTest {
     }
 
     @Test
+    void reservesDistinctUnpublishedFilesForOverlappingBackups() throws Exception {
+        BackupFileStore store = new BackupFileStore(new StoragePaths(tempDirectory.toString()));
+        var first = store.prepare();
+        var second = store.prepare();
+
+        assertTrue(Files.exists(first.temporary()));
+        assertTrue(Files.exists(second.temporary()));
+        assertTrue(store.list().isEmpty());
+        org.junit.jupiter.api.Assertions.assertNotEquals(first.target(), second.target());
+        Files.writeString(first.temporary(), "first");
+        Files.writeString(second.temporary(), "second");
+        store.publish(second);
+        store.publish(first);
+        assertEquals("first", Files.readString(first.target()));
+        assertEquals("second", Files.readString(second.target()));
+    }
+
+    @Test
     void failedPublishDoesNotExposeAPartialBackupAndDiscardRemovesTemporaryFile() throws Exception {
         StoragePaths storagePaths = new StoragePaths(tempDirectory.toString());
         BackupFileStore store = new BackupFileStore(storagePaths);

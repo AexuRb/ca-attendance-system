@@ -86,10 +86,11 @@ describe("public and authenticated route boundary", () => {
     try {
       await flushPromises();
       expect(guard.confirmOpen.value).toBe(true);
-      useSession().expireSession();
+      useSession().expireSession("session-changed");
       await flushPromises();
       expect(wrapper.text()).not.toContain("合成未保存表单");
       expect(wrapper.find(".auth-form").exists()).toBe(true);
+      expect(wrapper.get(".auth-session-notice").text()).toContain("其他标签页");
       expect(settled).toBe(true);
     } finally {
       guard.cancel();

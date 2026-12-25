@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -21,16 +22,30 @@ class PublicMemberSelectionServiceTest {
     void tokenCanOnlyBeBoundToOneSubmissionRequest() {
         PublicMemberSelectionService selections =
                 new PublicMemberSelectionService(CLOCK, Duration.ofMinutes(5), 32);
-        String token = selections.issue("20230001");
+        var confirmation = new PublicMemberSelectionService.Confirmation(1L, LocalDate.now(CLOCK), null, null, null);
+        String token = selections.issue("20230001", confirmation);
+        var submission = new PublicMemberSelectionService.Submission("20230001", confirmation);
 
         assertThat(selections.resolve(token)).isEqualTo("20230001");
         assertThat(selections.bindForSubmission(token, "request-001"))
-                .isEqualTo("20230001");
+                .isEqualTo(submission);
         assertThat(selections.bindForSubmission(token, "request-001"))
-                .isEqualTo("20230001");
+                .isEqualTo(submission);
         assertThatThrownBy(() -> selections.bindForSubmission(token, "request-002"))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("重新查询");
+    }
+
+    @Test
+    void sameNameOptionResolvesIdentityButCannotSubmitWithoutAConfirmation() {
+        PublicMemberSelectionService selections =
+                new PublicMemberSelectionService(CLOCK, Duration.ofMinutes(5), 32);
+        String token = selections.issue("20230001");
+
+        assertThat(selections.resolve(token)).isEqualTo("20230001");
+        assertThatThrownBy(() -> selections.bindForSubmission(token, "request-001"))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("请先确认");
     }
 
     @Test

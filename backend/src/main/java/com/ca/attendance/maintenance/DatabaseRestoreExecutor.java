@@ -101,7 +101,7 @@ final class DatabaseRestoreExecutor {
     }
 
     private boolean shouldClear(BackupRestorePayload payload, String table) {
-        return payload.tableFiles().containsKey(table);
+        return "repair_creation_receipts".equals(table) || payload.tableFiles().containsKey(table);
     }
 
     private String quote(String column) {

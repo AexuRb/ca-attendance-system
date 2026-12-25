@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 @Service
 public class AuthService {
@@ -70,10 +71,12 @@ public class AuthService {
             authenticationEvents.recordFailure(user, studentNo, context, ex.getMessage(), failure.lockedNow());
             throw ex;
         }
-        authenticationEvents.recordSuccess(user, studentNo, context);
+        UserRepository.UserLoginRow verified = user;
+        AtomicReference<String> token = new AtomicReference<>();
+        authenticationEvents.recordSuccess(verified, studentNo, context,
+                () -> token.set(tokenService.issue(verified.id(), verified.studentNo(), verified.name(), verified.role())));
         loginAttempts.recordSuccess(studentNo, context);
-        String token = tokenService.issue(user.id(), user.studentNo(), user.name(), user.role());
-        return new LoginResponse(token, user.id(), user.studentNo(), user.name(), user.role().name(), user.mustChangePassword());
+        return new LoginResponse(token.get(), user.id(), user.studentNo(), user.name(), user.role().name(), user.mustChangePassword());
     }
 
     public UserSummary me() {

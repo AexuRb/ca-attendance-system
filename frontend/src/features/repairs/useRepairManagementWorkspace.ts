@@ -64,6 +64,7 @@ export function useRepairManagementWorkspace() {
     refreshAfterMutation,
   } = workspace;
   const editorOpen = ref(false);
+  let creationRequestId = "";
   const editorInitialStep = ref<1 | 2>(1);
   const detailReturnTarget = ref<RepairCase | null>(null);
   const deleteTarget = ref<RepairCase | null>(null);
@@ -275,6 +276,8 @@ export function useRepairManagementWorkspace() {
             }
           : null)
       : handlerCandidates.value.find((candidate) => candidate.id === user.value?.id) || null;
+    creationRequestId = item ? "" : Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      value => value.toString(16).padStart(2, "0")).join("");
     editorBaseline.value = editorSnapshot();
     editorOpen.value = true;
   }
@@ -320,7 +323,9 @@ export function useRepairManagementWorkspace() {
     const value = await actions.run("save-repair", () =>
       form.id
         ? task.run<RepairCase>(() => put(`/api/repairs/${form.id}`, payload), "维修事务已更新")
-        : task.run<RepairCase>(() => post("/api/repairs", payload), "维修事务已创建"),
+        : task.run<RepairCase>(() => post("/api/repairs", payload, {
+            headers: { "Idempotency-Key": creationRequestId },
+          }), "维修事务已创建"),
     );
     if (value) {
       editorBaseline.value = editorSnapshot();

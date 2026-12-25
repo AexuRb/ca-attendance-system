@@ -76,7 +76,7 @@ for (const appearance of ['CLASSIC', 'EDITORIAL', 'SPATIAL']) {
     });
     await page.route('**/api/public/attendance/submit', async route => {
       submissions++; requests.push(route.request().postDataJSON());
-      await route.fulfill(submissions === 1 ? { status: 409, json: { message: '演示提交失败，请重试' } } : { json: { name: '演示成员1', action: submissions > 2 ? 'CHECK_OUT' : 'CHECK_IN', submittedAt: new Date().toISOString() } });
+      await route.fulfill(submissions === 1 ? { status: 503, json: { message: '演示提交结果未知' } } : { json: { name: '演示成员1', action: submissions > 2 ? 'CHECK_OUT' : 'CHECK_IN', submittedAt: new Date().toISOString() } });
     });
     await page.setViewportSize(appearance === 'CLASSIC' ? { width: 1440, height: 810 } : { width: 390, height: 844 });
     await page.goto('/#/');
@@ -98,7 +98,7 @@ for (const appearance of ['CLASSIC', 'EDITORIAL', 'SPATIAL']) {
     await expect(query).toBeFocused(); expect(submissions).toBe(0);
     await query.fill('20260001'); await query.press('Enter');
     await page.getByRole('button', { name: '确认签到', exact: true }).press('Enter');
-    await expect(page.getByRole('alert')).toHaveText('演示提交失败，请重试');
+    await expect(page.getByRole('alert')).toContainText('提交结果暂未确认');
     await page.getByRole('button', { name: '确认签到', exact: true }).click();
     await expect(page.locator('.kiosk-signal-success-copy[role=status]')).toContainText('签到成功');
     const successMark = page.locator('.kiosk-focus-success-mark');

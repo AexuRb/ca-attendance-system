@@ -1,6 +1,7 @@
 package com.ca.attendance.auth;
 
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.common.TransactionCommitActions;
 import com.ca.attendance.log.OperationLogService;
 import com.ca.attendance.user.UserRepository;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,11 +24,16 @@ public class AuthenticationEventService {
     @Transactional
     public void recordSuccess(UserRepository.UserLoginRow user,
                               String attemptedAccount,
-                              AuthService.LoginContext context) {
+                              AuthService.LoginContext context,
+                              Runnable issueToken) {
         int updated = jdbc.update(
-                "UPDATE users SET last_login_at = ? WHERE id = ?",
+                """
+                UPDATE users SET last_login_at = ?
+                WHERE id = ? AND student_no = ? AND password_hash = ? AND role = ?
+                  AND status = 'ACTIVE' AND must_change_password = ?
+                """,
                 LocalDateTime.now(),
-                user.id()
+                user.id(), user.studentNo(), user.passwordHash(), user.role().name(), user.mustChangePassword()
         );
         if (updated != 1) {
             throw ApiException.unauthorized("账号状态已经变化，请重新登录");
@@ -41,6 +47,7 @@ public class AuthenticationEventService {
                 context.userAgent(),
                 context.remote() ? "远程后台登录成功" : "本机后台登录成功"
         );
+        TransactionCommitActions.runAfterCommit(issueToken);
     }
 
     @Transactional

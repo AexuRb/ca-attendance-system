@@ -21,7 +21,8 @@ class TrainingImportPreviewTest {
     final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     final OperationLogService logs = mock(OperationLogService.class);
     final TrainingQueryService queries = mock(TrainingQueryService.class);
-    final TrainingService service = new TrainingService(jdbc, logs, queries, mock(TrainingExcelExportService.class), new TrainingParticipantImportParser());
+    final TrainingService service = new TrainingService(jdbc, logs, queries, mock(TrainingExcelExportService.class),
+            new TrainingParticipantImportParser(), org.springframework.transaction.support.TransactionOperations.withoutTransaction());
     @AfterEach void clearAuth() { AuthContext.clear(); }
     void setup() {
         AuthContext.set(new AuthUser(1, "90000", "测试管理", Role.ADMIN, Instant.now().plusSeconds(600)));

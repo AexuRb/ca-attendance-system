@@ -84,7 +84,7 @@ class AttendanceTransactionIntegrationTest {
                         DUTY_DATE.atTime(16, 30),
                         "APPROVED",
                         "APPROVED",
-                        "事务回滚测试"
+                        "事务回滚测试", false, new AttendanceRepository(jdbc).findById(recordId).orElseThrow().revision()
                 )
         ));
 
@@ -159,7 +159,7 @@ class AttendanceTransactionIntegrationTest {
                 DUTY_DATE.atTime(16, 5),
                 "APPROVED",
                 "APPROVED",
-                "重新核对记录"
+                "重新核对记录", false, new AttendanceRepository(jdbc).findById(recordId).orElseThrow().revision()
         ));
 
         assertNull(value(recordId, "check_in_reviewed_by"));

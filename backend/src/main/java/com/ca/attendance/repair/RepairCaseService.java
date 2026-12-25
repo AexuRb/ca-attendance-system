@@ -15,15 +15,19 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import tools.jackson.databind.ObjectMapper;
 
 import static com.ca.attendance.common.JdbcWriteChecks.requireOne;
 
@@ -39,6 +43,7 @@ public class RepairCaseService {
     private final RepairCaseQueryService queries;
     private final RepairAgreementService agreements;
     private final RepairExcelExportService excelExports;
+    private final ObjectMapper requestJson = new ObjectMapper();
 
     public RepairCaseService(JdbcTemplate jdbc, OperationLogService logs, BackupService backups,
                              UserRepository users, RepairCaseQueryService queries,
@@ -80,8 +85,24 @@ public class RepairCaseService {
 
     @Transactional
     public RepairCaseItem create(RepairCaseRequest request) {
+        return create(request, null);
+    }
+
+    @Transactional
+    public RepairCaseItem create(RepairCaseRequest request, String requestId) {
         AuthUser current = AuthContext.current();
         requireManager(current);
+        String requestHash = null;
+        if (requestId != null) {
+            if (!requestId.matches("[A-Za-z0-9_-]{16,80}")) {
+                throw ApiException.badRequest("提交编号格式不正确，请重新打开新增表单");
+            }
+            requestHash = requestHash(request);
+            var receipt = findCreationReceipt(current.studentNo(), requestId);
+            if (receipt.isPresent()) {
+                return replayCreation(receipt.get(), requestHash);
+            }
+        }
         RepairValues values = repairValues(request, null, current);
         String caseNo = nextCaseNo();
         Long id = jdbc.queryForObject("""
@@ -120,9 +141,43 @@ public class RepairCaseService {
                 current.id()
         );
         RepairCaseItem created = findCase(id == null ? 0 : id).orElseThrow();
+        if (requestId != null) {
+            jdbc.update("""
+                    INSERT INTO repair_creation_receipts
+                      (operator_student_no, request_id, request_hash, case_id, case_no) VALUES (?, ?, ?, ?, ?)
+                    """, current.studentNo(), requestId, requestHash, created.id(), created.caseNo());
+        }
         logs.log("CREATE_REPAIR_CASE", "repair_cases", created.id(), null, created, "新增维修事务");
         return created;
     }
+
+    private String requestHash(RepairCaseRequest request) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(requestJson.writeValueAsBytes(request)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is unavailable", ex);
+        }
+    }
+
+    private Optional<CreationReceipt> findCreationReceipt(String operator, String requestId) {
+        return jdbc.query("""
+                SELECT request_hash, case_id, case_no FROM repair_creation_receipts
+                WHERE operator_student_no = ? AND request_id = ?
+                """, rs -> rs.next() ? Optional.of(new CreationReceipt(
+                        rs.getString("request_hash"), rs.getLong("case_id"), rs.getString("case_no")
+                )) : Optional.empty(), operator, requestId);
+    }
+
+    private RepairCaseItem replayCreation(CreationReceipt receipt, String requestHash) {
+        if (!receipt.requestHash().equals(requestHash)) {
+            throw ApiException.conflict("原提交已创建维修单 " + receipt.caseNo() + "，请打开原维修单修改");
+        }
+        return findCase(receipt.caseId()).filter(item -> item.caseNo().equals(receipt.caseNo()))
+                .orElseThrow(() -> ApiException.conflict("原提交已处理，维修单 " + receipt.caseNo() + " 已不在当前列表"));
+    }
+
+    private record CreationReceipt(String requestHash, long caseId, String caseNo) {}
 
     @Transactional
     public RepairCaseItem update(long id, RepairCaseRequest request) {

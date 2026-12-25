@@ -9,6 +9,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.nio.file.*;
@@ -20,7 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 class AttendanceLedgerServiceTest {
  final JdbcTemplate jdbc=mock(JdbcTemplate.class);final DutyWeekdayService weekdays=mock(DutyWeekdayService.class);final OperationLogService logs=mock(OperationLogService.class);
- final AttendanceLedgerService service=new AttendanceLedgerService(jdbc,weekdays,logs,new ObjectMapper());
+ final AttendanceLedgerService service=new AttendanceLedgerService(jdbc,weekdays,logs,new ObjectMapper(),TransactionOperations.withoutTransaction());
  @BeforeEach void setup(){auth(Role.ADMIN);when(weekdays.list()).thenReturn(List.of(Map.of("weekday",1,"enabled",true),Map.of("weekday",2,"enabled",true),Map.of("weekday",5,"enabled",true)));when(jdbc.queryForList(anyString(),any(Object[].class))).thenReturn(List.of());}
  @AfterEach void cleanup(){AuthContext.clear();}
  void auth(Role role){AuthContext.set(new AuthUser(1,"900001","示例操作员",role,Instant.now().plusSeconds(300)));}

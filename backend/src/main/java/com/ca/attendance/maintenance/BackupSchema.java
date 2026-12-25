@@ -7,7 +7,7 @@ import java.util.Set;
 final class BackupSchema {
     static final int LEGACY_SCHEMA_VERSION = 1;
     static final int MEMBER_ASSESSMENT_SCHEMA_VERSION = 5;
-    static final int SCHEMA_VERSION = MEMBER_ASSESSMENT_SCHEMA_VERSION;
+    static final int SCHEMA_VERSION = 6;
 
     static final Set<String> LEGACY_REQUIRED_TABLES = Set.of(
             "users",
@@ -24,6 +24,7 @@ final class BackupSchema {
             "duty_schedule_assignees",
             "repair_case_sequences",
             "repair_cases",
+            "repair_creation_receipts",
             "duty_weekday_settings",
             "app_settings",
             "attendance_records",
@@ -39,6 +40,7 @@ final class BackupSchema {
             "training_participants",
             "training_sessions",
             "repair_case_sequences",
+            "repair_creation_receipts",
             "repair_cases",
             "attendance_records",
             "app_settings",
@@ -54,6 +56,7 @@ final class BackupSchema {
             "duty_schedule_assignees",
             "repair_case_sequences",
             "repair_cases",
+            "repair_creation_receipts",
             "public_attendance_submissions"
     );
 
@@ -87,6 +90,9 @@ final class BackupSchema {
                     "service_description", "data_backup_confirmed", "risk_acknowledged", "privacy_acknowledged",
                     "status", "received_at", "completed_at", "handler_user_id", "handler_name_snapshot",
                     "remark", "created_by", "updated_by", "created_at", "updated_at", "deleted_at", "deleted_by"
+            )),
+            Map.entry("repair_creation_receipts", Set.of(
+                    "operator_student_no", "request_id", "request_hash", "case_id", "case_no"
             )),
             Map.entry("attendance_records", Set.of(
                     "id", "user_id", "student_no_snapshot", "name_snapshot", "duty_date", "duty_weekday", "is_duty_day",
@@ -125,6 +131,7 @@ final class BackupSchema {
                     "id", "case_no", "agreement_type", "owner_name", "device_type",
                     "fault_description", "status", "received_at"
             )),
+            Map.entry("repair_creation_receipts", TABLE_COLUMNS.get("repair_creation_receipts")),
             Map.entry("attendance_records", Set.of(
                     "id", "user_id", "student_no_snapshot", "name_snapshot", "duty_date", "check_in_time"
             )),
@@ -170,12 +177,14 @@ final class BackupSchema {
         if (schemaVersion < 3) {
             return LEGACY_REQUIRED_TABLES;
         }
-        if (schemaVersion == 3) {
-            Set<String> required = new java.util.LinkedHashSet<>(RESTORE_TABLE_ORDER);
-            required.remove("repair_case_sequences");
-            return Set.copyOf(required);
+        Set<String> required = new java.util.LinkedHashSet<>(RESTORE_TABLE_ORDER);
+        if (schemaVersion < 6) {
+            required.remove("repair_creation_receipts");
         }
-        return Set.copyOf(RESTORE_TABLE_ORDER);
+        if (schemaVersion == 3) {
+            required.remove("repair_case_sequences");
+        }
+        return Set.copyOf(required);
     }
 
     private BackupSchema() {

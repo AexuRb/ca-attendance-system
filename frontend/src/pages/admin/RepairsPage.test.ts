@@ -12,6 +12,7 @@ import type {
 const apiRequest = vi.fn();
 const apiGet = vi.fn();
 const apiPut = vi.fn();
+const apiPost = vi.fn();
 const routerReplace = vi.fn();
 const routerPush = vi.fn();
 const sessionRole = vi.hoisted(() => ({ value: "ADMIN", mode: "LOCAL" }));
@@ -19,7 +20,7 @@ const sessionRole = vi.hoisted(() => ({ value: "ADMIN", mode: "LOCAL" }));
 vi.mock("../../shared/api", () => ({
   api: (...args: unknown[]) => apiRequest(...args),
   get: (...args: unknown[]) => apiGet(...args),
-  post: vi.fn(),
+  post: (...args: unknown[]) => apiPost(...args),
   put: (...args: unknown[]) => apiPut(...args),
   del: vi.fn(),
   downloadBlob: vi.fn(),
@@ -42,6 +43,7 @@ afterEach(() => {
   apiRequest.mockReset();
   apiGet.mockReset();
   apiPut.mockReset();
+  apiPost.mockReset();
   routerReplace.mockReset();
   routerPush.mockReset();
   sessionRole.value = "ADMIN"; sessionRole.mode = "LOCAL";
@@ -49,6 +51,29 @@ afterEach(() => {
 });
 
 describe("RepairsPage workspace", () => {
+  it("retries an interrupted create with the same submission key", async () => {
+    apiGet.mockResolvedValue([]);
+    apiRequest.mockResolvedValue(repairPage("REPAIRING", 1, 1, 1));
+    apiPost.mockRejectedValueOnce(new Error("等待超时")).mockResolvedValueOnce({ id: 42, status: "REPAIRING" });
+    const wrapper = mount(RepairsPage);
+    try {
+      await flushPromises();
+      await wrapper.get(".workspace-create-button").trigger("click");
+      const editor = wrapper.findComponent({ name: "RepairEditorDialog" });
+      editor.vm.$emit("save");
+      await flushPromises();
+      expect(editor.props("open")).toBe(true);
+      editor.vm.$emit("save");
+      await flushPromises();
+
+      expect(apiPost).toHaveBeenCalledTimes(2);
+      expect(apiPost.mock.calls[0]).toEqual(apiPost.mock.calls[1]);
+      expect(apiPost.mock.calls[0]![2].headers["Idempotency-Key"]).toMatch(/^[0-9a-f]{32}$/);
+    } finally {
+      wrapper.unmount();
+    }
+  });
+
   it("opens the existing recycle tab only for administrators", async () => {
     apiGet.mockResolvedValue([]);
     apiRequest.mockResolvedValue(repairPage("REPAIRING", 1, 0, 0));

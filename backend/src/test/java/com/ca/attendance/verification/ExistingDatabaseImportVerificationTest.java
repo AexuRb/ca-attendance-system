@@ -1,5 +1,6 @@
 package com.ca.attendance.verification;
 
+import com.ca.attendance.AttendanceApplication;
 import com.ca.attendance.auth.*;
 import com.ca.attendance.common.*;
 import com.ca.attendance.config.DatabaseMigrator;
@@ -15,10 +16,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.AnnotatedBeanDefinition;
+import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,9 +43,9 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /** Explicitly enabled only for a user-authorized original database verification. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.NONE,
+@SpringBootTest(classes = {AttendanceApplication.class, ExistingDatabaseImportVerificationTest.ProtectedDatabase.class},
+        webEnvironment = SpringBootTest.WebEnvironment.NONE,
         properties = "spring.main.allow-bean-definition-overriding=true")
-@Import(ExistingDatabaseImportVerificationTest.ProtectedDatabase.class)
 @EnabledIfSystemProperty(named = "verify.original.imports", matches = "true")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ExistingDatabaseImportVerificationTest {
@@ -51,6 +53,8 @@ class ExistingDatabaseImportVerificationTest {
     static final String B = "0098776611223302";
     static final String EXTERNAL = "0098776611223303";
     static final String LONG_ID = "00987766112233001234567890123456";
+    static final String FIXTURE_PHONE = "19900000013";
+    static final String FIXTURE_QQ = "123456789";
     static final String[] MEMBER_HEADERS = {"学号", "姓名", "手机号", "学院", "年级", "QQ"};
     static final String[] TRAINING_HEADERS = {"学号", "姓名", "时长", "备注"};
     static final String[] SCHEDULE_HEADERS = {"星期", "值班时段", "学号", "姓名"};
@@ -76,6 +80,19 @@ class ExistingDatabaseImportVerificationTest {
         return Path.of(configured).toAbsolutePath().normalize();
     }
     @TestConfiguration static class ProtectedDatabase {
+        @Bean
+        static BeanFactoryPostProcessor requireRollbackDataSource() {
+            return beans -> {
+                var definition = beans.getBeanDefinition("dataSource");
+                if (!(definition instanceof AnnotatedBeanDefinition annotated)
+                        || annotated.getFactoryMethodMetadata() == null
+                        || !ExistingDatabaseRollbackDataSource.class.getName()
+                            .equals(annotated.getFactoryMethodMetadata().getReturnTypeName())) {
+                    throw new IllegalStateException("Original-database checks refuse to start without the protected data source");
+                }
+            };
+        }
+
         @Bean(name = "dataSource", destroyMethod = "destroy")
         ExistingDatabaseRollbackDataSource dataSource() throws Exception {
             ExistingDatabaseRollbackDataSource database = new ExistingDatabaseRollbackDataSource(root().resolve("data/attendance.db"));
@@ -121,7 +138,7 @@ class ExistingDatabaseImportVerificationTest {
             Files.write(directory.resolve("invalid-schedules.xlsx"), workbook(SCHEDULE_HEADERS, new String[]{"1","00:01-00:02",A,"导入验证部长甲"}).getBytes());
             Files.write(directory.resolve("invalid-training.xlsx"), workbook(TRAINING_HEADERS, new String[]{A,"导入验证成员甲","两小时"}).getBytes());
             Files.write(directory.resolve("valid-members.xlsx"), workbook(MEMBER_HEADERS,
-                    new String[]{A,"导入验证成员甲","00000000000","虚构学院",LocalDate.now().getYear()+"级","000000001"}).getBytes());
+                    new String[]{A,"导入验证成员甲",FIXTURE_PHONE,"虚构学院",LocalDate.now().getYear()+"级",FIXTURE_QQ}).getBytes());
             Files.write(directory.resolve("valid-training.xlsx"), workbook(TRAINING_HEADERS,
                     new String[]{A,"导入验证外部人员","1.5小时","校验预览，不确认导入"}).getBytes());
             var ministers=jdbc.queryForList("SELECT student_no,name FROM users WHERE role='MINISTER' AND status='ACTIVE' ORDER BY id LIMIT 1");
@@ -136,7 +153,7 @@ class ExistingDatabaseImportVerificationTest {
     @Test void generatedMemberTemplateCreatesAndUpdatesAllFieldsWithoutLosingIdsOrOptionalData() throws Exception {
         MockMultipartFile first;
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(memberTemplates.generate().bytes()))) {
-            fill(workbook.getSheetAt(0), 1, A, "导入验证成员甲", "00000000000", "虚构学院", LocalDate.now().getYear()+"级", "000000001");
+            fill(workbook.getSheetAt(0), 1, A, "导入验证成员甲", FIXTURE_PHONE, "虚构学院", LocalDate.now().getYear()+"级", FIXTURE_QQ);
             fill(workbook.getSheetAt(0), 3000, LONG_ID, "导入验证成员乙", "", "", "", "");
             first = file(bytes(workbook));
         }
@@ -145,7 +162,7 @@ class ExistingDatabaseImportVerificationTest {
         assertTrue(preview.valid()); assertEquals(2, preview.created()); assertEquals(before, snapshot(), "Preview is read only");
         assertEquals(2, users.importMembers(first, preview.token()).created());
         var created = jdbc.queryForMap("SELECT * FROM users WHERE student_no=?", A);
-        assertEquals("00000000000", created.get("phone")); assertEquals("000000001", created.get("qq"));
+        assertEquals(FIXTURE_PHONE, created.get("phone")); assertEquals(FIXTURE_QQ, created.get("qq"));
         assertEquals("虚构学院", created.get("major")); assertEquals("MEMBER", created.get("role"));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE student_no=?", Integer.class, LONG_ID));
         var changed = workbook(MEMBER_HEADERS, new String[]{A, "导入验证成员更新", "", "", "", ""});

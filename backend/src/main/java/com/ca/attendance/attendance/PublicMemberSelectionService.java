@@ -6,10 +6,10 @@ import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
 
 @Component
 public class PublicMemberSelectionService {
@@ -33,6 +33,10 @@ public class PublicMemberSelectionService {
     }
 
     public String issue(String studentNo) {
+        return issue(studentNo, null);
+    }
+
+    String issue(String studentNo, Confirmation confirmation) {
         String normalized = studentNo == null ? "" : studentNo.trim();
         if (normalized.isBlank()) {
             throw ApiException.badRequest("成员信息无效，请重新查询");
@@ -42,42 +46,48 @@ public class PublicMemberSelectionService {
             throw ApiException.tooManyRequests("签到查询较多，请稍后再试");
         }
         String token = TOKEN_PREFIX + UUID.randomUUID().toString().replace("-", "");
-        selections.put(token, new Selection(normalized, clock.instant().plus(ttl), null));
+        selections.put(token, new Selection(normalized, clock.instant().plus(ttl), confirmation, null));
         return token;
     }
 
     public String resolve(String token) {
-        return update(token, null);
+        return update(token, null).studentNo();
     }
 
-    public String bindForSubmission(String token, String requestId) {
+    public void invalidateAll() {
+        selections.clear();
+    }
+
+    Submission bindForSubmission(String token, String requestId) {
         if (requestId == null || requestId.isBlank()) {
             throw ApiException.badRequest("提交编号无效，请重新查询");
         }
-        return update(token, requestId.trim());
+        Selection selection = update(token, requestId.trim());
+        return new Submission(selection.studentNo(), selection.confirmation());
     }
 
-    private String update(String token, String requestId) {
+    private Selection update(String token, String requestId) {
         String normalizedToken = normalizeToken(token);
-        AtomicReference<String> studentNo = new AtomicReference<>();
-        selections.compute(normalizedToken, (key, selection) -> {
+        Selection current = selections.compute(normalizedToken, (key, selection) -> {
             if (selection == null || !selection.expiresAt().isAfter(clock.instant())) {
                 return null;
+            }
+            if (requestId != null && selection.confirmation() == null) {
+                throw ApiException.badRequest("请先确认签到或签退操作");
             }
             if (requestId != null
                     && selection.requestId() != null
                     && !selection.requestId().equals(requestId)) {
                 throw ApiException.conflict("该身份确认已提交，请重新查询后再试");
             }
-            studentNo.set(selection.studentNo());
             return requestId == null || requestId.equals(selection.requestId())
                     ? selection
-                    : new Selection(selection.studentNo(), selection.expiresAt(), requestId);
+                    : new Selection(selection.studentNo(), selection.expiresAt(), selection.confirmation(), requestId);
         });
-        if (studentNo.get() == null) {
+        if (current == null) {
             throw ApiException.badRequest("身份确认已失效，请重新查询");
         }
-        return studentNo.get();
+        return current;
     }
 
     private String normalizeToken(String token) {
@@ -93,6 +103,12 @@ public class PublicMemberSelectionService {
         selections.entrySet().removeIf(entry -> !entry.getValue().expiresAt().isAfter(now));
     }
 
-    private record Selection(String studentNo, Instant expiresAt, String requestId) {
+    record Confirmation(long userId, LocalDate date, Long openRecordId, String openRevision, String latestRequestId) {
+    }
+
+    record Submission(String studentNo, Confirmation confirmation) {
+    }
+
+    private record Selection(String studentNo, Instant expiresAt, Confirmation confirmation, String requestId) {
     }
 }

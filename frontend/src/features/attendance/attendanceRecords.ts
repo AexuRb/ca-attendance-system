@@ -1,5 +1,6 @@
 export interface AttendanceRecordItem {
   id: number;
+  revision?: string;
   userId: number;
   userRole: AttendanceRole;
   studentNo: string;

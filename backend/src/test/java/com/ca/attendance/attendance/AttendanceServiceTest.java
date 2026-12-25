@@ -2,6 +2,7 @@ package com.ca.attendance.attendance;
 
 import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
+import com.ca.attendance.common.ApiException;
 import com.ca.attendance.common.Role;
 import com.ca.attendance.log.OperationLogService;
 import com.ca.attendance.maintenance.BackupService;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpStatus;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -115,7 +117,7 @@ class AttendanceServiceTest {
 
         when(submissions.findByRequestId("kiosk-check-in-001")).thenReturn(Optional.empty());
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230001", "kiosk-check-in-001");
+        AttendanceService.SubmitResponse response = submitConfirmedCheckIn(service, "20230001", 1L, "kiosk-check-in-001");
 
         assertThat(response.action()).isEqualTo("CHECK_IN");
         assertThat(response.status()).isEqualTo("PENDING");
@@ -139,7 +141,7 @@ class AttendanceServiceTest {
                 11L, 2L, TEST_NOW.minusMinutes(1), null, "AUTO_APPROVED", "NOT_SUBMITTED", true
         )));
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230002", "minister-check-in-001");
+        AttendanceService.SubmitResponse response = submitConfirmedCheckIn(service, "20230002", 2L, "minister-check-in-001");
 
         assertThat(response.status()).isEqualTo("AUTO_APPROVED");
     }
@@ -234,7 +236,7 @@ class AttendanceServiceTest {
                 new BackupService.BackupItem("backup-minister.zip", 128L, Instant.now(TEST_CLOCK)));
 
         AttendanceRecord updated = service.manualUpdate(31L, new AttendanceService.ManualUpdateRequest(
-                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正签到时间"
+                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正签到时间", false, before.revision()
         ));
         service.delete(31L, "重复签到记录");
 
@@ -263,7 +265,8 @@ class AttendanceServiceTest {
         when(records.findById(33L)).thenReturn(Optional.of(presidentRecord));
 
         assertThatThrownBy(() -> service.manualUpdate(33L, new AttendanceService.ManualUpdateRequest(
-                thisWeek.plusMinutes(5), thisWeek.plusHours(2), "AUTO_APPROVED", "AUTO_APPROVED", "尝试修改会长记录"
+                thisWeek.plusMinutes(5), thisWeek.plusHours(2), "AUTO_APPROVED", "AUTO_APPROVED", "尝试修改会长记录",
+                false, presidentRecord.revision()
         ))).hasMessageContaining("会长或管理员");
     }
 
@@ -279,7 +282,7 @@ class AttendanceServiceTest {
         assertThatThrownBy(() -> service.manualUpdate(34L, new AttendanceService.ManualUpdateRequest(
                 TEST_DATE.minusWeeks(1).atTime(14, 0),
                 TEST_DATE.minusWeeks(1).atTime(16, 0),
-                "APPROVED", "APPROVED", "尝试移动到上周"
+                "APPROVED", "APPROVED", "尝试移动到上周", false, memberRecord.revision()
         ))).hasMessageContaining("本周");
 
         assertThatThrownBy(() -> service.manualCreate(new AttendanceService.ManualCreateRequest(
@@ -302,7 +305,7 @@ class AttendanceServiceTest {
 
         assertThatThrownBy(() -> service.manualUpdate(40L, new AttendanceService.ManualUpdateRequest(
                 checkIn.plusMinutes(5), checkOut,
-                "AUTO_APPROVED", "AUTO_APPROVED", "尝试重新评估规则", true
+                "AUTO_APPROVED", "AUTO_APPROVED", "尝试重新评估规则", true, before.revision()
         ))).hasMessageContaining("会长或管理员");
 
         verify(records, never()).manualUpdate(anyLong(), any(), anyInt(), anyBoolean(), anyBoolean(),
@@ -346,7 +349,7 @@ class AttendanceServiceTest {
         when(records.findById(39L)).thenReturn(Optional.of(before), Optional.of(after), Optional.of(after));
 
         service.manualUpdate(39L, new AttendanceService.ManualUpdateRequest(
-                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正时间"
+                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正时间", false, before.revision()
         ));
 
         verify(records).manualUpdate(eq(39L), any(LocalDate.class), anyInt(), eq(false), eq(false), eq(true), eq(true),
@@ -383,7 +386,7 @@ class AttendanceServiceTest {
         when(records.findById(35L)).thenReturn(Optional.of(before), Optional.of(after));
 
         service.manualUpdate(35L, new AttendanceService.ManualUpdateRequest(
-                checkIn, null, "APPROVED", "APPROVED", "清除错误签退"
+                checkIn, null, "APPROVED", "APPROVED", "清除错误签退", false, before.revision()
         ));
 
         verify(records).manualUpdate(eq(35L), any(LocalDate.class), anyInt(), eq(true), eq(true), eq(false), eq(false),
@@ -420,21 +423,39 @@ class AttendanceServiceTest {
                 Instant.now(TEST_CLOCK).plusSeconds(3600)));
         LocalDateTime checkIn = TEST_DATE.atTime(14, 0);
         LocalDateTime checkOut = checkIn.plusHours(2);
-        when(records.findById(36L)).thenReturn(Optional.of(
-                record(36L, 1L, checkIn, null, "APPROVED", "NOT_SUBMITTED", true)
-        ));
+        AttendanceRecord before = record(36L, 1L, checkIn, null, "APPROVED", "NOT_SUBMITTED", true);
+        when(records.findById(36L)).thenReturn(Optional.of(before));
 
         assertThatThrownBy(() -> service.manualUpdate(36L, new AttendanceService.ManualUpdateRequest(
                 checkIn,
                 checkOut,
                 "APPROVED",
                 "NOT_SUBMITTED",
-                "补充签退时间"
+                "补充签退时间", false, before.revision()
         ))).hasMessageContaining("已有签退时间");
 
         verify(records, never()).manualUpdate(anyLong(), any(), anyInt(), anyBoolean(), anyBoolean(),
                 anyBoolean(), anyBoolean(),
                 any(), any(), anyString(), anyString(), anyString(), anyLong());
+    }
+
+    @Test
+    void staleManualEditCannotEraseANewerCheckout() {
+        AuthContext.set(new AuthUser(3L, "president", "测试会长", Role.PRESIDENT,
+                Instant.now(TEST_CLOCK).plusSeconds(3600)));
+        LocalDateTime checkIn = TEST_NOW.minusHours(1);
+        var open = record(80L, checkIn, null, "PENDING", "NOT_SUBMITTED");
+        var closed = record(80L, checkIn, TEST_NOW, "PENDING", "PENDING");
+        assertThat(new tools.jackson.databind.ObjectMapper().writeValueAsString(open))
+                .contains("\"revision\":\"" + open.revision() + "\"");
+        when(records.findById(80L)).thenReturn(Optional.of(closed));
+
+        assertThatThrownBy(() -> service().manualUpdate(80L, new AttendanceService.ManualUpdateRequest(
+                checkIn.plusMinutes(5), null, "PENDING", "NOT_SUBMITTED", "核对签到", false, open.revision()
+        ))).isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(records, never()).manualUpdate(anyLong(), any(), anyInt(), anyBoolean(), anyBoolean(),
+                anyBoolean(), anyBoolean(), any(), any(), anyString(), anyString(), anyString(), anyLong());
+        verifyNoInteractions(logs);
     }
 
     @Test
@@ -452,7 +473,7 @@ class AttendanceServiceTest {
                 record(40L, TEST_NOW.minusMinutes(1), null, "PENDING", "NOT_SUBMITTED", false)
         ));
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230001", "outside-period-001");
+        AttendanceService.SubmitResponse response = submitConfirmedCheckIn(service, "20230001", 1L, "outside-period-001");
 
         assertThat(response.message()).contains("不在值班时段");
         verify(records).updateEffective(40L, 0, 0, "INCOMPLETE");
@@ -504,7 +525,7 @@ class AttendanceServiceTest {
                         "PENDING", "NOT_SUBMITTED", false, false, true, true)
         ));
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230001", "strict-policy-check-in");
+        AttendanceService.SubmitResponse response = submitConfirmedCheckIn(service, "20230001", 1L, "strict-policy-check-in");
 
         assertThat(response.message()).contains("不计入有效时长");
         verify(records).updateEffective(43L, 0, 0, "INVALID");
@@ -527,7 +548,10 @@ class AttendanceServiceTest {
                 )
         ));
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230001", "kiosk-retry-001");
+        var confirmation = new PublicMemberSelectionService.Confirmation(1L, submittedAt.toLocalDate(), null, null, null);
+        when(selections.bindForSubmission("confirmation-token", "kiosk-retry-001"))
+                .thenReturn(new PublicMemberSelectionService.Submission("20230001", confirmation));
+        AttendanceService.SubmitResponse response = service.submitPublicSelection("confirmation-token", "kiosk-retry-001");
 
         assertThat(response.recordId()).isEqualTo(88L);
         assertThat(response.action()).isEqualTo("CHECK_IN");
@@ -565,7 +589,7 @@ class AttendanceServiceTest {
         doThrow(new DuplicateKeyException("duplicate request id"))
                 .when(submissions).save(any(PublicSubmissionRepository.Receipt.class));
 
-        AttendanceService.SubmitResponse response = service.submitPublic("20230001", "kiosk-race-001");
+        AttendanceService.SubmitResponse response = submitConfirmedCheckIn(service, "20230001", 1L, "kiosk-race-001");
 
         assertThat(response.recordId()).isEqualTo(88L);
         assertThat(response.action()).isEqualTo("CHECK_IN");
@@ -630,6 +654,77 @@ class AttendanceServiceTest {
         assertThatThrownBy(() -> service.lookupByInput("张"))
                 .isInstanceOf(com.ca.attendance.common.ApiException.class)
                 .hasMessageContaining("至少输入 2 个字");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 0", "7, 0", "8, -1"})
+    void staleConfirmationDoesNotCreateOrCloseAttendance(long confirmedRecordId, int dateOffset) {
+        String requestId = "stale-confirmation";
+        var confirmation = new PublicMemberSelectionService.Confirmation(
+                1L, TEST_DATE.plusDays(dateOffset), confirmedRecordId == 0 ? null : confirmedRecordId, null, null
+        );
+        when(selections.bindForSubmission("confirmation-token", requestId))
+                .thenReturn(new PublicMemberSelectionService.Submission("20230001", confirmation));
+        when(users.findActiveByStudentNo("20230001"))
+                .thenReturn(Optional.of(user(1L, "20230001", "张三", Role.MEMBER)));
+        when(records.findOpenToday(1L, TEST_DATE))
+                .thenReturn(Optional.of(record(8L, null, "PENDING", "NOT_SUBMITTED")));
+
+        assertThatThrownBy(() -> service().submitPublicSelection("confirmation-token", requestId))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(records, never()).updateCheckOut(anyLong(), any(), anyString());
+        verify(records, never()).insertCheckIn(anyLong(), anyString(), anyString(), any(), anyInt(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any(), anyString(), anyString());
+        verify(submissions, never()).save(any());
+    }
+
+    @Test
+    void matchingCheckOutClosesTheConfirmedRecord() {
+        String requestId = "confirmed-check-out";
+        long recordId = 1000L;
+        var open = record(recordId, null, "PENDING", "NOT_SUBMITTED");
+        var confirmation = new PublicMemberSelectionService.Confirmation(1L, TEST_DATE, recordId, open.revision(), null);
+        when(selections.bindForSubmission("confirmation-token", requestId))
+                .thenReturn(new PublicMemberSelectionService.Submission("20230001", confirmation));
+        when(users.findActiveByStudentNo("20230001"))
+                .thenReturn(Optional.of(user(1L, "20230001", "张三", Role.MEMBER)));
+        when(records.findOpenToday(1L, TEST_DATE))
+                .thenReturn(Optional.of(open));
+        when(records.findById(recordId))
+                .thenReturn(Optional.of(record(recordId, TEST_NOW, "PENDING", "PENDING")));
+
+        var response = service().submitPublicSelection("confirmation-token", requestId);
+
+        assertThat(response.action()).isEqualTo("CHECK_OUT");
+        assertThat(response.recordId()).isEqualTo(recordId);
+        verify(records).updateCheckOut(recordId, Timestamp.valueOf(TEST_NOW), "PENDING");
+        verify(submissions).save(argThat(receipt -> receipt.recordId() == recordId && receipt.action().equals("CHECK_OUT")));
+    }
+
+    @Test
+    void oldCheckInIsRejectedAfterAnotherFullAttendanceCycle() {
+        String requestId = "old-check-in";
+        var confirmation = new PublicMemberSelectionService.Confirmation(1L, TEST_DATE, null, null, null);
+        when(selections.bindForSubmission("confirmation-token", requestId))
+                .thenReturn(new PublicMemberSelectionService.Submission("20230001", confirmation));
+        when(users.findActiveByStudentNo("20230001"))
+                .thenReturn(Optional.of(user(1L, "20230001", "张三", Role.MEMBER)));
+        when(submissions.latestRequestId("20230001", TEST_DATE)).thenReturn("already-checked-out");
+
+        assertThatThrownBy(() -> service().submitPublicSelection("confirmation-token", requestId))
+                .isInstanceOfSatisfying(ApiException.class, error -> assertThat(error.status()).isEqualTo(HttpStatus.CONFLICT));
+        verify(submissions, never()).save(any());
+        verify(records, never()).insertCheckIn(anyLong(), anyString(), anyString(), any(), anyInt(),
+                anyBoolean(), anyBoolean(), anyBoolean(), anyBoolean(), any(), anyString(), anyString());
+    }
+
+    private AttendanceService.SubmitResponse submitConfirmedCheckIn(
+            AttendanceService service, String studentNo, long userId, String requestId
+    ) {
+        var confirmation = new PublicMemberSelectionService.Confirmation(userId, TEST_DATE, null, null, null);
+        when(selections.bindForSubmission("confirmation-token", requestId))
+                .thenReturn(new PublicMemberSelectionService.Submission(studentNo, confirmation));
+        return service.submitPublicSelection("confirmation-token", requestId);
     }
 
     private AttendanceService service() {

@@ -107,8 +107,10 @@ const rememberHint = isDesktopCredentialMode()
   : "";
 const sessionNotice = computed(() => {
   if (route.query.reason === "restored") return "数据已恢复，请重新登录";
-  if (route.query.reason === "expired") return "登录状态已失效，请重新登录";
   if (route.query.reason === "password-changed") return "密码修改成功，请使用新密码登录";
+  const reason = state.sessionEndReason ?? route.query.reason;
+  if (reason === "expired") return "登录状态已失效，请重新登录";
+  if (reason === "session-changed") return "其他标签页已切换账号或退出，请重新登录";
   return "";
 });
 

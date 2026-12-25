@@ -1,5 +1,7 @@
 # 计算机协会本地离线管理系统
 
+> **并发开发归档，未合入主线。** 这份草稿基于 3.6.6，含 SQLite V13 和备份格式 6，静态资源仍是旧版。不要直接对现用数据库启动。后续开发请从 [main 的开发交接](https://github.com/AexuRb/ca-attendance-system/blob/main/docs/开发交接.md) 开始。
+
 面向计算机协会日常工作的 Windows 本地离线系统。原生桌面应用会在本机启动 Spring Boot 服务，并通过 Electron 展示公开签到台和分角色管理后台；运行时不需要互联网、MySQL、Java 或浏览器插件。
 
 ## 主要功能

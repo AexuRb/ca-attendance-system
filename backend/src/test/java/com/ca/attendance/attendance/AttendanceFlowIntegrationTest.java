@@ -355,7 +355,7 @@ class AttendanceFlowIntegrationTest {
                 """);
 
         AttendanceRecord updated = attendance.manualUpdate(created.id(), new AttendanceService.ManualUpdateRequest(
-                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正签到时间"
+                checkIn.plusMinutes(5), checkOut, "APPROVED", "APPROVED", "修正签到时间", false, created.revision()
         ));
 
         assertFalse(updated.dutyDay());
@@ -366,7 +366,7 @@ class AttendanceFlowIntegrationTest {
 
         AttendanceRecord reevaluated = attendance.manualUpdate(created.id(), new AttendanceService.ManualUpdateRequest(
                 checkIn.plusMinutes(10), checkOut,
-                "APPROVED", "APPROVED", "按当前规则重新评估", true
+                "APPROVED", "APPROVED", "按当前规则重新评估", true, updated.revision()
         ));
 
         assertTrue(reevaluated.dutyDay());
@@ -399,7 +399,7 @@ class AttendanceFlowIntegrationTest {
         ApiException updateOverlap = assertThrows(ApiException.class, () ->
                 attendance.manualUpdate(adjacent.id(), new AttendanceService.ManualUpdateRequest(
                         date.atTime(15, 30), date.atTime(17, 30),
-                        "APPROVED", "APPROVED", "尝试改为重叠区间"
+                        "APPROVED", "APPROVED", "尝试改为重叠区间", false, adjacent.revision()
                 )));
 
         assertTrue(updateOverlap.getMessage().contains("重叠"));

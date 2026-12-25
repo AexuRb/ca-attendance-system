@@ -95,7 +95,7 @@ class AuthSecurityTest {
     @Test
     void interceptorAllowsOnlyPasswordAndSessionEndpointsUntilPasswordChanges() {
         TokenService tokens = new TokenService(12);
-        String token = tokens.issue(1L, "member", "成员", Role.MEMBER);
+        String token = tokens.issue(1L, "admin", "成员", Role.MEMBER);
         when(users.findSummaryById(1L)).thenReturn(Optional.of(user(Role.MEMBER, "ACTIVE", true)));
         AuthInterceptor interceptor = new AuthInterceptor(tokens, users, new RemoteAccessPolicy(8081));
 
@@ -163,7 +163,8 @@ class AuthSecurityTest {
         when(users.findLoginByStudentNo("remote-account")).thenReturn(Optional.of(account));
         when(passwords.matches("correct-password", "hash")).thenReturn(true);
         when(tokenService.issue(2L, "remote-account", "测试账号", role)).thenReturn("remote-token");
-        when(jdbc.update(anyString(), org.mockito.ArgumentMatchers.any(LocalDateTime.class), eq(2L))).thenReturn(1);
+        when(jdbc.update(anyString(), org.mockito.ArgumentMatchers.any(LocalDateTime.class), eq(2L),
+                eq("remote-account"), eq("hash"), eq(role.name()), eq(false))).thenReturn(1);
         AuthService service = new AuthService(users, jdbc, passwords, tokenService,
                 new RemoteAccessPolicy(8081), new LoginAttemptGuard(), new AuthenticationEventService(jdbc, logs));
         var response = service.login("remote-account", "correct-password",
@@ -186,7 +187,7 @@ class AuthSecurityTest {
         when(jdbc.update(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(LocalDateTime.class),
-                org.mockito.ArgumentMatchers.eq(3L)
+                eq(3L), eq("president"), eq("hash"), eq("PRESIDENT"), eq(false)
         )).thenReturn(1);
         AuthService service = new AuthService(
                 users, jdbc, passwords, tokenService,
@@ -222,7 +223,7 @@ class AuthSecurityTest {
         when(jdbc.update(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(LocalDateTime.class),
-                org.mockito.ArgumentMatchers.eq(2L)
+                eq(2L), eq("minister"), eq("hash"), eq("MINISTER"), eq(false)
         )).thenReturn(1);
         AuthService service = new AuthService(
                 users, jdbc, passwords, tokenService,
@@ -272,6 +273,21 @@ class AuthSecurityTest {
     }
 
     @Test
+    void refusesToIssueTokenWhenTheVerifiedCredentialsHaveChanged() {
+        var account = new UserRepository.UserLoginRow(2L, "member", "测试成员", "old-hash", Role.MEMBER, "ACTIVE", false);
+        when(users.findLoginByStudentNo("member")).thenReturn(Optional.of(account));
+        when(passwords.matches("old-password", "old-hash")).thenReturn(true);
+        when(jdbc.update(anyString(), org.mockito.ArgumentMatchers.any(LocalDateTime.class), eq(2L),
+                eq("member"), eq("old-hash"), eq("MEMBER"), eq(false))).thenReturn(0);
+        AuthService service = new AuthService(users, jdbc, passwords, tokenService,
+                new RemoteAccessPolicy(8081), new LoginAttemptGuard(), new AuthenticationEventService(jdbc, logs));
+
+        assertThatThrownBy(() -> service.login("member", "old-password"))
+                .isInstanceOf(ApiException.class).hasMessageContaining("账号状态已经变化");
+        verifyNoInteractions(tokenService, logs);
+    }
+
+    @Test
     void localLoginIsNotRateLimited() {
         AuthService service = new AuthService(
                 users, jdbc, passwords, tokenService,
@@ -302,7 +318,7 @@ class AuthSecurityTest {
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("签到台仅限主机本地使用");
 
-        String ministerToken = tokens.issue(2L, "minister", "测试部长", Role.MINISTER);
+        String ministerToken = tokens.issue(2L, "admin", "测试部长", Role.MINISTER);
         when(users.findSummaryById(2L)).thenReturn(Optional.of(user(2L, Role.MINISTER, "ACTIVE", false)));
         MockHttpServletRequest adminApiRequest = request("/api/stats/summary", ministerToken);
         adminApiRequest.setLocalPort(8081);

@@ -34,6 +34,8 @@ import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -102,6 +104,24 @@ class BackupRecoveryIntegrationTest {
         AuthContext.clear();
         if (dataSource != null) {
             dataSource.close();
+        }
+    }
+
+    @Test
+    void manualBackupUsesAnIndependentSnapshotWhileTheBusinessConnectionIsOccupied() throws Exception {
+        AuthUser operator = AuthContext.current();
+        try (var executor = Executors.newSingleThreadExecutor(); var businessConnection = dataSource.getConnection()) {
+            var pending = executor.submit(() -> {
+                AuthContext.set(operator);
+                try {
+                    return backups.create();
+                } finally {
+                    AuthContext.clear();
+                }
+            });
+            var backup = pending.get(5, TimeUnit.SECONDS);
+            assertTrue(Files.isRegularFile(backupPath(backup)));
+            assertEquals(0, transactionManager.beginCount());
         }
     }
 

@@ -32,6 +32,7 @@ public class BackupController {
     }
 
     @PostMapping(value = "/restore", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @RestoreRequestGate.Exclusive
     public BackupService.RestoreResult restore(@RequestParam("file") MultipartFile file,
             @RequestParam(defaultValue = "false") boolean clearInvalidContacts,
             @RequestParam(defaultValue = "") String reviewHash) {

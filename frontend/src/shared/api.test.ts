@@ -4,6 +4,7 @@ import {
   ApiError,
   api,
   post,
+  checkStoredSession,
   configureTokenStorage,
   getToken,
   safeDownloadFilename,
@@ -74,6 +75,7 @@ describe("api client", () => {
     expect(localStorage.getItem("ca_attendance_token")).toBeNull();
 
     sessionStorage.clear();
+    checkStoredSession();
     expect(getToken()).toBe("");
   });
 
@@ -124,6 +126,44 @@ describe("api client", () => {
 
     expect(getToken()).toBe("");
     expect(onUnauthorized).toHaveBeenCalledOnce();
+    expect(onUnauthorized).toHaveBeenCalledWith("expired");
+  });
+
+  it.each(["replacement-token", null])("blocks writes from a tab after its stored token changes to %s", async (replacement) => {
+    configureTokenStorage("LOCAL");
+    setToken("old-tab-token");
+    if (replacement) localStorage.setItem("ca_attendance_token", replacement);
+    else localStorage.removeItem("ca_attendance_token");
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(post("/api/private-write")).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(onUnauthorized).toHaveBeenCalledWith("session-changed");
+    expect(getToken()).toBe("");
+    setToken("");
+    expect(localStorage.getItem("ca_attendance_token")).toBe(replacement);
+
+    await post("/api/public/attendance/submit");
+    expect(fetchMock.mock.calls[0]![1].headers.has("Authorization")).toBe(false);
+  });
+
+  it.each([401, 204])("rejects a late %s from a previous session without clearing a new login", async (status) => {
+    setToken("old-token");
+    const onUnauthorized = vi.fn();
+    setUnauthorizedHandler(onUnauthorized);
+    let respond!: (response: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { respond = resolve; })));
+    const request = api("/api/protected");
+
+    setToken("new-token");
+    respond(new Response(null, { status }));
+    await expect(request).rejects.toMatchObject({ status: 401 });
+    expect(getToken()).toBe("new-token");
+    expect(sessionStorage.getItem("ca_attendance_token")).toBe("new-token");
+    expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
   it("does not treat a failed login as an expired session", async () => {

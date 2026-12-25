@@ -51,6 +51,10 @@ public class AuthInterceptor implements HandlerInterceptor {
             tokenService.revoke(token);
             throw ApiException.unauthorized("账号不存在，请重新登录");
         });
+        if (!issued.studentNo().equals(current.studentNo())) {
+            tokenService.revoke(token);
+            throw ApiException.unauthorized("账号状态已经变化，请重新登录");
+        }
         if (!"ACTIVE".equals(current.status())) {
             tokenService.revoke(token);
             throw ApiException.forbidden("账号已停用，请联系管理员");
@@ -62,6 +66,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (current.mustChangePassword() && !passwordChangeAllowed(path)) {
             throw ApiException.forbidden("请先修改初始密码");
         }
+        tokenService.require(token);
         AuthContext.set(new AuthUser(
                 current.id(),
                 current.studentNo(),

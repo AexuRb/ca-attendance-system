@@ -96,6 +96,37 @@ describe("useKioskAttendance schedule refresh", () => {
     } finally { mounted.wrapper.unmount(); }
   });
 
+  it("refreshes a stale confirmation and waits for the user to submit the new action", async () => {
+    const member = { exists: true, memberToken: "sel_original", name: "合成成员", action: "CHECK_IN", message: "" };
+    vi.mocked(get).mockImplementation(async (path) => {
+      if (path.includes("/attendance/lookup")) return { ...member, memberToken: "sel_fresh", action: "CHECK_OUT" } as never;
+      return (path.endsWith("/present") ? { total: 0, names: [] } : { slots: [] }) as never;
+    });
+    const mounted = mountKioskState();
+    try {
+      await flushPromises();
+      mounted.state.query.value = "9900000011";
+      mounted.state.lookupResult.value = { ...member, action: "CHECK_IN" };
+      mounted.state.step.value = "confirm";
+      vi.mocked(post).mockRejectedValueOnce(new ApiError("状态已变化", 409))
+        .mockResolvedValueOnce({ name: member.name, action: "CHECK_OUT", submittedAt: new Date().toISOString() } as never);
+      await mounted.state.submitAttendance();
+
+      expect(get).toHaveBeenCalledWith(expect.stringContaining("lookup?query=9900000011"), expect.anything());
+      expect(post).toHaveBeenCalledOnce();
+      expect(mounted.state.step.value).toBe("confirm");
+      expect(mounted.state.lookupResult.value?.action).toBe("CHECK_OUT");
+      expect(mounted.state.error.value).toContain("重新确认");
+
+      await mounted.state.submitAttendance();
+      expect(vi.mocked(post).mock.calls[1]![1]).toMatchObject({ memberToken: "sel_fresh" });
+      expect(vi.mocked(post).mock.calls[1]![1]).not.toMatchObject({
+        requestId: (vi.mocked(post).mock.calls[0]![1] as { requestId: string }).requestId,
+      });
+      expect(mounted.state.step.value).toBe("success");
+    } finally { mounted.wrapper.unmount(); }
+  });
+
   it("does not mark a failed schedule service healthy after an attendance lookup succeeds", async () => {
     let scheduleFailed = true;
     vi.mocked(get).mockImplementation(async path => {

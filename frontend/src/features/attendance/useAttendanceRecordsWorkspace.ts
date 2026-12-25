@@ -268,7 +268,7 @@ export function useAttendanceRecordsWorkspace() {
       };
       const result = current
         ? await task.run(
-            () => put(`/api/attendance/${current.id}/manual`, payload),
+            () => put(`/api/attendance/${current.id}/manual`, { ...payload, revision: current.revision }),
             "记录已更新",
           )
         : await task.run(

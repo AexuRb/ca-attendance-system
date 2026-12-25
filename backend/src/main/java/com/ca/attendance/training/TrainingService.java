@@ -9,14 +9,13 @@ import com.ca.attendance.common.ExportRowLimit;
 import com.ca.attendance.common.Role;
 import com.ca.attendance.log.OperationLogService;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
-import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
@@ -41,15 +40,18 @@ public class TrainingService {
     private final TrainingQueryService queries;
     private final TrainingExcelExportService excelExports;
     private final TrainingParticipantImportParser participantImports;
+    private final TransactionOperations transactions;
 
     public TrainingService(JdbcTemplate jdbc, OperationLogService logs, TrainingQueryService queries,
                            TrainingExcelExportService excelExports,
-                           TrainingParticipantImportParser participantImports) {
+                           TrainingParticipantImportParser participantImports,
+                           TransactionOperations transactions) {
         this.jdbc = jdbc;
         this.logs = logs;
         this.queries = queries;
         this.excelExports = excelExports;
         this.participantImports = participantImports;
+        this.transactions = transactions;
     }
 
     @Transactional(readOnly = true)
@@ -228,49 +230,56 @@ public class TrainingService {
         logs.log("DELETE_TRAINING_PARTICIPANT", "training_participants", participantId, before, Map.of("deleted", true), "删除培训参与记录");
     }
 
-    @Transactional
     public ImportResult importParticipants(long sessionId, MultipartFile file) {
         AuthUser current = AuthContext.current();
         requireManageTrainings(current);
-        ensureSessionExists(sessionId);
-        ExcelImportPolicy.validateFile(file, "培训名单");
-        try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
-            Sheet sheet = workbook.getNumberOfSheets() == 0 ? null : workbook.getSheetAt(0);
-            if (sheet == null) {
-                throw ApiException.badRequest("Excel 文件没有工作表");
-            }
-            ImportResult result = importSheet(sessionId, sheet, current.id());
+        BigDecimal duration = importDefaultDuration(sessionId);
+        var parsed = parseImport(file, duration);
+        return transactions.execute(status -> {
+            requireSameImportDuration(sessionId, duration);
+            ImportResult result = importRows(sessionId, prepareImport(parsed), current.id());
             if (!result.errors().isEmpty()) {
                 throw ApiException.badRequest(importFailureMessage(result.errors()));
             }
             logs.log("IMPORT_TRAINING_PARTICIPANTS", "training_participants", sessionId, null, result, "导入培训参与名单");
             return result;
+        });
+    }
+
+    public ImportPreview previewParticipants(long sessionId, MultipartFile file) {
+        requireManageTrainings(AuthContext.current());
+        BigDecimal duration = importDefaultDuration(sessionId);
+        var parsed = parseImport(file, duration);
+        return transactions.execute(status -> {
+            requireSameImportDuration(sessionId, duration);
+            PreparedImport prepared = prepareImport(parsed);
+            List<ImportPreviewRow> rows = prepared.rows().stream().map(row -> new ImportPreviewRow(
+                    row.row(), row.values().studentNo(), row.values().name(), row.values().durationHours(), row.values().remark()
+            )).toList();
+            return new ImportPreview(prepared.errors().isEmpty() && !rows.isEmpty(),
+                    rows.size() + prepared.skipped(), prepared.skipped(), prepared.errors(), rows);
+        });
+    }
+
+    private TrainingParticipantImportParser.ParseResult parseImport(MultipartFile file, BigDecimal duration) {
+        ExcelImportPolicy.validateFile(file, "培训名单");
+        try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
+            if (workbook.getNumberOfSheets() == 0) throw ApiException.badRequest("Excel 文件没有工作表");
+            return participantImports.parse(workbook.getSheetAt(0), duration);
         } catch (ApiException ex) {
-            throw ex;
-        } catch (DataAccessException ex) {
             throw ex;
         } catch (Exception ex) {
             throw ApiException.badRequest("Excel 文件读取失败，请确认文件格式正确");
         }
     }
 
-    @Transactional(readOnly = true)
-    public ImportPreview previewParticipants(long sessionId, MultipartFile file) {
-        requireManageTrainings(AuthContext.current());
-        ensureSessionExists(sessionId);
-        ExcelImportPolicy.validateFile(file, "培训名单");
-        try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
-            if (workbook.getNumberOfSheets() == 0) throw ApiException.badRequest("Excel 文件没有工作表");
-            PreparedImport prepared = prepareImport(sessionId, workbook.getSheetAt(0));
-            List<ImportPreviewRow> rows = prepared.rows().stream().map(row -> new ImportPreviewRow(
-                    row.row(), row.values().studentNo(), row.values().name(), row.values().durationHours(), row.values().remark()
-            )).toList();
-            return new ImportPreview(prepared.errors().isEmpty() && !rows.isEmpty(),
-                    rows.size() + prepared.skipped(), prepared.skipped(), prepared.errors(), rows);
-        } catch (ApiException | DataAccessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw ApiException.badRequest("Excel 文件读取失败，请确认文件格式正确");
+    private BigDecimal importDefaultDuration(long sessionId) {
+        return defaultDurationHours(findSession(sessionId).orElseThrow(() -> ApiException.notFound("培训不存在")));
+    }
+
+    private void requireSameImportDuration(long sessionId, BigDecimal duration) {
+        if (duration.compareTo(importDefaultDuration(sessionId)) != 0) {
+            throw ApiException.conflict("培训时段已变化，请重新校验导入文件");
         }
     }
 
@@ -330,8 +339,7 @@ public class TrainingService {
         return queries.myRecords(current.id(), from, to);
     }
 
-    private ImportResult importSheet(long sessionId, Sheet sheet, long operatorId) {
-        PreparedImport prepared = prepareImport(sessionId, sheet);
+    private ImportResult importRows(long sessionId, PreparedImport prepared, long operatorId) {
         if (!prepared.errors().isEmpty()) return new ImportResult(0, 0, prepared.skipped(), prepared.errors());
         int created = 0;
         int updated = 0;
@@ -352,10 +360,7 @@ public class TrainingService {
         return new ImportResult(created, updated, prepared.skipped(), prepared.errors());
     }
 
-    private PreparedImport prepareImport(long sessionId, Sheet sheet) {
-        TrainingSessionItem session = findSession(sessionId).orElseThrow(() -> ApiException.notFound("培训不存在"));
-        BigDecimal defaultDuration = defaultDurationHours(session);
-        TrainingParticipantImportParser.ParseResult parsed = participantImports.parse(sheet, defaultDuration);
+    private PreparedImport prepareImport(TrainingParticipantImportParser.ParseResult parsed) {
         List<PreparedImportRow> rows = new ArrayList<>();
         List<String> errors = new ArrayList<>(parsed.errors());
         int skipped = parsed.skipped();

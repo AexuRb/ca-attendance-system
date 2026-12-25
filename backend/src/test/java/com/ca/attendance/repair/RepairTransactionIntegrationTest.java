@@ -86,10 +86,30 @@ class RepairTransactionIntegrationTest {
         int sequenceBefore = todaySequence();
         failAudit("CREATE_REPAIR_CASE");
 
-        assertThrows(DataAccessException.class, () -> repairs.create(repairRequest("事务维修新增")));
+        assertThrows(DataAccessException.class,
+                () -> repairs.create(repairRequest("事务维修新增"), "repair-rollback-test-key"));
 
         assertEquals(0, repairCount("事务维修新增"));
         assertEquals(sequenceBefore, todaySequence());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM repair_creation_receipts WHERE request_id = 'repair-rollback-test-key'",
+                Integer.class));
+    }
+
+    @Test
+    void retriesWithSameKeyReturnTheSameRepairWithoutAdvancingSequence() {
+        String key = "repair-timeout-test-key";
+        var request = repairRequest("超时重试维修单");
+        var original = repairs.create(request, key);
+        int sequence = todaySequence();
+
+        assertEquals(original.id(), repairs.create(request, key).id());
+        assertEquals(sequence, todaySequence());
+        assertEquals(1, repairCount("超时重试维修单"));
+        var conflict = assertThrows(com.ca.attendance.common.ApiException.class,
+                () -> repairs.create(repairRequest("重新填写的维修单"), key));
+        assertEquals(409, conflict.status().value());
+        assertEquals(0, repairCount("重新填写的维修单"));
     }
 
     @Test

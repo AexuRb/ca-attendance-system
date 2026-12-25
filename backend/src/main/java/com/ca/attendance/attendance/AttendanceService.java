@@ -31,6 +31,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -72,6 +73,7 @@ public class AttendanceService {
         this.clock = clock;
     }
 
+    @Transactional(readOnly = true)
     public PublicLookupResponse lookupByInput(String input) {
         LocalDate today = LocalDate.now(clock);
         int weekday = today.getDayOfWeek().getValue();
@@ -127,7 +129,8 @@ public class AttendanceService {
     private PublicLookupResponse lookupResponse(UserSummary user, LocalDate today, boolean dutyDay,
                                                 boolean withinDutyPeriod,
                                                 AttendancePolicyService.AttendancePolicy policy) {
-        String action = records.findOpenToday(user.id(), today).isPresent() ? "CHECK_OUT" : "CHECK_IN";
+        var open = records.findOpenToday(user.id(), today);
+        String action = open.isEmpty() ? "CHECK_IN" : "CHECK_OUT";
         String message = lookupMessage(
                 dutyDay,
                 withinDutyPeriod,
@@ -139,7 +142,7 @@ public class AttendanceService {
                 true,
                 dutyDay,
                 withinDutyPeriod,
-                selections.issue(user.studentNo()),
+                selections.issue(user.studentNo(), confirmation(user, today, open)),
                 maskStudentNo(user.studentNo()),
                 user.name(),
                 action,
@@ -167,44 +170,42 @@ public class AttendanceService {
 
     public SubmitResponse submitPublicSelection(String memberToken, String requestId) {
         String normalizedRequestId = normalizeRequestId(requestId);
-        String studentNo = selections.bindForSubmission(memberToken, normalizedRequestId);
-        return submitPublic(studentNo, normalizedRequestId);
-    }
-
-    public SubmitResponse submitPublic(String studentNo, String requestId) {
-        String normalizedStudentNo = studentNo == null ? "" : studentNo.trim();
-        String normalizedRequestId = normalizeRequestId(requestId);
+        var selection = selections.bindForSubmission(memberToken, normalizedRequestId);
         try {
             return submissionTransactions.execute(
                     normalizedRequestId,
-                    () -> submitPublicTransaction(normalizedStudentNo, normalizedRequestId)
+                    () -> submitPublicTransaction(selection, normalizedRequestId)
             );
         } catch (DuplicateKeyException conflict) {
             PublicSubmissionRepository.Receipt receipt = submissions.findByRequestId(normalizedRequestId)
                     .orElseThrow(() -> conflict);
-            return responseFromReceipt(receipt, normalizedStudentNo);
+            return responseFromReceipt(receipt, selection.studentNo());
         }
     }
 
-    private SubmitResponse submitPublicTransaction(String normalizedStudentNo, String normalizedRequestId) {
-        LocalDateTime now = LocalDateTime.now(clock);
-        submissionRetention.cleanupExpired(now);
+    private SubmitResponse submitPublicTransaction(PublicMemberSelectionService.Submission selection,
+                                                   String normalizedRequestId) {
+        submissionRetention.cleanupExpired(LocalDateTime.now(clock));
         var previous = submissions.findByRequestId(normalizedRequestId);
         if (previous.isPresent()) {
-            return responseFromReceipt(previous.get(), normalizedStudentNo);
+            return responseFromReceipt(previous.get(), selection.studentNo());
         }
 
+        UserSummary user = users.findActiveByStudentNo(selection.studentNo())
+                .orElseThrow(() -> ApiException.notFound("学号不存在或账号已停用"));
+        requireWriteLock(records.acquireUserAttendanceWriteLock(user.id()));
+        LocalDateTime now = LocalDateTime.now(clock);
         LocalDate today = now.toLocalDate();
+        var open = records.findOpenToday(user.id(), today);
+        if (!selection.confirmation().equals(confirmation(user, today, open))) {
+            throw ApiException.conflict("签到状态已变化，请重新确认");
+        }
         int weekday = today.getDayOfWeek().getValue();
         boolean dutyDay = weekdays.isDutyWeekday(weekday);
         boolean withinDutyPeriod = periods.contains(now.toLocalTime());
-        UserSummary user = users.findActiveByStudentNo(normalizedStudentNo)
-                .orElseThrow(() -> ApiException.notFound("学号不存在或账号已停用"));
-        requireWriteLock(records.acquireUserAttendanceWriteLock(user.id()));
         boolean autoApproved = user.role() == Role.MINISTER || user.role() == Role.PRESIDENT || user.role() == Role.ADMIN;
         String pendingOrAuto = autoApproved ? ReviewStatus.AUTO_APPROVED.name() : ReviewStatus.PENDING.name();
 
-        var open = records.findOpenToday(user.id(), today);
         if (open.isEmpty()) {
             AttendancePolicyService.AttendancePolicy policy = policies.current();
             long id = records.insertCheckIn(
@@ -227,6 +228,15 @@ public class AttendanceService {
                         record.requireDutyDay(), record.requireDutyPeriod()));
         saveSubmissionReceipt(normalizedRequestId, user.studentNo(), response);
         return response;
+    }
+
+    private PublicMemberSelectionService.Confirmation confirmation(UserSummary user, LocalDate date,
+                                                                   Optional<AttendanceRecord> open) {
+        return new PublicMemberSelectionService.Confirmation(
+                user.id(), date, open.map(AttendanceRecord::id).orElse(null),
+                open.map(AttendanceRecord::revision).orElse(null),
+                submissions.latestRequestId(user.studentNo(), date)
+        );
     }
 
     private String normalizeRequestId(String requestId) {
@@ -482,6 +492,9 @@ public class AttendanceService {
             if (Boolean.TRUE.equals(request.recomputeSnapshot())) {
                 throw ApiException.forbidden("只有会长或管理员可以按当前设置重新评估记录");
             }
+        }
+        if (!before.revision().equals(request.revision())) {
+            throw ApiException.conflict("该值班记录已变化，请重新加载后核对签到、签退和审核状态");
         }
         rejectOverlappingRecord(before.userId(), id, request.checkInTime(), request.checkOutTime());
         LocalDate dutyDate = request.checkInTime().toLocalDate();
@@ -889,12 +902,9 @@ public class AttendanceService {
             String checkInStatus,
             String checkOutStatus,
             String reason,
-            Boolean recomputeSnapshot
+            Boolean recomputeSnapshot,
+            String revision
     ) {
-        public ManualUpdateRequest(LocalDateTime checkInTime, LocalDateTime checkOutTime,
-                                   String checkInStatus, String checkOutStatus, String reason) {
-            this(checkInTime, checkOutTime, checkInStatus, checkOutStatus, reason, false);
-        }
     }
 
     public record ManualCreateRequest(

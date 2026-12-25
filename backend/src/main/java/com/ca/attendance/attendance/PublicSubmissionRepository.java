@@ -5,6 +5,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
@@ -54,6 +55,15 @@ public class PublicSubmissionRepository {
                 receipt.reviewStatus(),
                 receipt.message()
         );
+    }
+
+    public String latestRequestId(String studentNo, LocalDate date) {
+        return jdbc.query("""
+                SELECT request_id FROM public_attendance_submissions
+                WHERE student_no = ? AND submitted_at >= ? AND submitted_at < ?
+                ORDER BY rowid DESC LIMIT 1
+                """, rs -> rs.next() ? rs.getString("request_id") : null, studentNo,
+                Timestamp.valueOf(date.atStartOfDay()), Timestamp.valueOf(date.plusDays(1).atStartOfDay()));
     }
 
     public int deleteCreatedBefore(LocalDateTime cutoff) {

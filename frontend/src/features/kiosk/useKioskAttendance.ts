@@ -171,7 +171,7 @@ export function useKioskAttendance() {
     await performLookup(query.value, "");
   }
 
-  async function performLookup(lookupQuery: string, selectedToken: string) {
+  async function performLookup(lookupQuery: string, selectedToken: string, notice = "") {
     if (!lookupQuery || busy.value) return;
     const version = interactionVersion;
     window.clearTimeout(lookupRetryTimer);
@@ -187,6 +187,7 @@ export function useKioskAttendance() {
       if (disposed || version !== interactionVersion) return;
       attendanceAvailable.value = true;
       pendingLookupQuery = null;
+      error.value = notice;
       if (result.matches?.length) {
         matches.value = result.matches;
         step.value = "choose";
@@ -208,7 +209,7 @@ export function useKioskAttendance() {
           : "本机服务暂时无法连接。已保留当前输入，连接恢复后将自动重试。";
         lookupRetryTimer = window.setTimeout(() => {
           if (!disposed && pendingLookupQuery === lookupQuery) {
-            void performLookup(lookupQuery, selectedToken);
+            void performLookup(lookupQuery, selectedToken, notice);
           }
         }, RETRY_DELAY);
       } else {
@@ -264,6 +265,16 @@ export function useKioskAttendance() {
       resetTimer = window.setTimeout(reset, RESET_DELAY);
     } catch (cause) {
       if (disposed || version !== interactionVersion) return;
+      if (cause instanceof ApiError && cause.status === 409) {
+        submissionAttempt = null;
+        lookupResult.value = null;
+        matches.value = [];
+        step.value = "input";
+        busy.value = false;
+        const retryQuery = query.value || attempt.memberToken;
+        await performLookup(retryQuery, "", "签到状态已变化，请重新确认后再提交。");
+        return;
+      }
       const serviceFailure = isRetryableError(cause);
       attendanceAvailable.value = !serviceFailure;
       const message = cause instanceof Error ? cause.message : "提交失败";

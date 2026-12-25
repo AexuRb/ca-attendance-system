@@ -1,6 +1,7 @@
 package com.ca.attendance.maintenance;
 
 import com.ca.attendance.access.RolePermissionPolicy;
+import com.ca.attendance.attendance.PublicMemberSelectionService;
 import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
 import com.ca.attendance.auth.TokenService;
@@ -14,6 +15,8 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -23,6 +26,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Service
 public class BackupService {
@@ -37,7 +41,10 @@ public class BackupService {
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactions;
     private final TokenService tokenService;
+    private final Runnable invalidateKioskConfirmations;
     private final DatabaseBackupExporter exporter;
+    private final DatabaseBackupExporter manualSnapshot;
+    private final ReentrantLock manualBackupLock = new ReentrantLock();
     private final BackupArchiveReader archiveReader;
     private final BackupArchiveWriter archiveWriter;
     private final BackupRestoreValidator restoreValidator;
@@ -51,7 +58,8 @@ public class BackupService {
             TokenService tokenService,
             StoragePaths storagePaths
     ) {
-        this(jdbc, objectMapper, transactionTemplate, tokenService, storagePaths, BackupRetentionPolicy.defaults());
+        this(jdbc, objectMapper, transactionTemplate, tokenService, storagePaths, BackupRetentionPolicy.defaults(),
+                () -> {});
     }
 
     @Autowired
@@ -61,6 +69,7 @@ public class BackupService {
             TransactionTemplate transactionTemplate,
             TokenService tokenService,
             StoragePaths storagePaths,
+            PublicMemberSelectionService selections,
             @Value("${app.backup.retention.max-files:50}") int maxBackupFiles,
             @Value("${app.backup.retention.max-total-bytes:5368709120}") long maxBackupBytes
     ) {
@@ -70,7 +79,8 @@ public class BackupService {
                 transactionTemplate,
                 tokenService,
                 storagePaths,
-                new BackupRetentionPolicy(maxBackupFiles, maxBackupBytes)
+                new BackupRetentionPolicy(maxBackupFiles, maxBackupBytes),
+                selections::invalidateAll
         );
     }
 
@@ -80,13 +90,16 @@ public class BackupService {
             TransactionTemplate transactionTemplate,
             TokenService tokenService,
             StoragePaths storagePaths,
-            BackupRetentionPolicy retentionPolicy
+            BackupRetentionPolicy retentionPolicy,
+            Runnable invalidateKioskConfirmations
     ) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.transactions = transactionTemplate;
         this.tokenService = tokenService;
+        this.invalidateKioskConfirmations = invalidateKioskConfirmations;
         this.exporter = new DatabaseBackupExporter(jdbc, transactionTemplate);
+        this.manualSnapshot = DatabaseBackupExporter.forManualSnapshot(storagePaths);
         this.archiveReader = new BackupArchiveReader();
         this.archiveWriter = new BackupArchiveWriter(objectMapper);
         this.restoreValidator = new BackupRestoreValidator(objectMapper);
@@ -185,26 +198,41 @@ public class BackupService {
                 }
             });
             tokenService.revokeAll();
+            invalidateKioskConfirmations.run();
             return result;
         }
     }
 
-    private synchronized BackupItem createBackup(
+    private BackupItem createBackup(
             String operatorStudentNo,
             String operatorName,
             String reason
     ) {
+        if (TransactionSynchronizationManager.isActualTransactionActive()) {
+            return writeBackup(operatorStudentNo, operatorName, reason, exporter);
+        }
+        if (!manualBackupLock.tryLock()) {
+            throw new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "已有手动备份正在生成，请稍后再试");
+        }
+        try {
+            return writeBackup(operatorStudentNo, operatorName, reason, manualSnapshot);
+        } finally {
+            manualBackupLock.unlock();
+        }
+    }
+
+    private BackupItem writeBackup(String operatorStudentNo, String operatorName, String reason,
+                                   DatabaseBackupExporter source) {
         BackupFileStore.PendingBackup pending = null;
         try {
             pending = files.prepare();
             archiveWriter.write(
                     pending.temporary(),
                     metadata(operatorStudentNo, operatorName, reason),
-                    exporter,
+                    source,
                     BACKUP_README
             );
-            files.publish(pending);
-            return toItem(files.describe(pending.target()));
+            return toItem(files.publish(pending));
         } catch (RuntimeException ex) {
             files.discard(pending);
             throw ex;

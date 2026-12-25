@@ -11,7 +11,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 public class DatabaseMigrator {
-    private static final int CURRENT_VERSION = 12;
+    private static final int CURRENT_VERSION = 13;
     private final DataSource dataSource;
 
     public DatabaseMigrator(DataSource dataSource) {
@@ -69,6 +69,9 @@ public class DatabaseMigrator {
             }
             if (version < 12) {
                 migrate(connection, "db/sqlite/V12__member_assessments.sql", 12, ";;");
+            }
+            if (version < 13) {
+                migrate(connection, "db/sqlite/V13__repair_creation_receipts.sql", 13);
             }
             verifyIntegrity(connection);
         }

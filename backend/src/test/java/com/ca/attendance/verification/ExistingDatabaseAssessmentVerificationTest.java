@@ -157,7 +157,7 @@ class ExistingDatabaseAssessmentVerificationTest {
             JdbcTemplate jdbc = new JdbcTemplate(database);
             int originalVersion = jdbc.queryForObject("PRAGMA user_version", Integer.class);
             new DatabaseMigrator(database).run();
-            assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(12);
+            assertThat(jdbc.queryForObject("PRAGMA user_version", Integer.class)).isEqualTo(13);
             assertThat(jdbc.queryForObject("""
                     SELECT COUNT(*) FROM users WHERE role <> 'MEMBER'
                       AND (disassembly_assessment <> 'PASSED' OR os_reinstall_assessment <> 'PASSED')
