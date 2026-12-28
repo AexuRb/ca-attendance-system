@@ -5,6 +5,7 @@ import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
 import com.ca.attendance.auth.TokenService;
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.config.DatabaseMigrator;
 import com.ca.attendance.config.StoragePaths;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
@@ -43,6 +44,9 @@ public class BackupService {
     private final BackupRestoreValidator restoreValidator;
     private final DatabaseRestoreExecutor restoreExecutor;
     private final BackupFileStore files;
+    private final boolean web;
+    @Autowired(required = false)
+    private com.ca.attendance.kiosk.DeviceProofs deviceProofs;
 
     public BackupService(
             JdbcTemplate jdbc,
@@ -51,7 +55,7 @@ public class BackupService {
             TokenService tokenService,
             StoragePaths storagePaths
     ) {
-        this(jdbc, objectMapper, transactionTemplate, tokenService, storagePaths, BackupRetentionPolicy.defaults());
+        this(jdbc, objectMapper, transactionTemplate, tokenService, storagePaths, BackupRetentionPolicy.defaults(), false);
     }
 
     @Autowired
@@ -61,6 +65,7 @@ public class BackupService {
             TransactionTemplate transactionTemplate,
             TokenService tokenService,
             StoragePaths storagePaths,
+            org.springframework.core.env.Environment environment,
             @Value("${app.backup.retention.max-files:50}") int maxBackupFiles,
             @Value("${app.backup.retention.max-total-bytes:5368709120}") long maxBackupBytes
     ) {
@@ -70,7 +75,7 @@ public class BackupService {
                 transactionTemplate,
                 tokenService,
                 storagePaths,
-                new BackupRetentionPolicy(maxBackupFiles, maxBackupBytes)
+                new BackupRetentionPolicy(maxBackupFiles, maxBackupBytes), environment.matchesProfiles("web")
         );
     }
 
@@ -80,17 +85,18 @@ public class BackupService {
             TransactionTemplate transactionTemplate,
             TokenService tokenService,
             StoragePaths storagePaths,
-            BackupRetentionPolicy retentionPolicy
+            BackupRetentionPolicy retentionPolicy, boolean web
     ) {
+        this.web = web;
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.transactions = transactionTemplate;
         this.tokenService = tokenService;
-        this.exporter = new DatabaseBackupExporter(jdbc, transactionTemplate);
-        this.archiveReader = new BackupArchiveReader();
-        this.archiveWriter = new BackupArchiveWriter(objectMapper);
-        this.restoreValidator = new BackupRestoreValidator(objectMapper);
-        this.restoreExecutor = new DatabaseRestoreExecutor(jdbc, objectMapper);
+        this.exporter = new DatabaseBackupExporter(jdbc, transactionTemplate, web);
+        this.archiveReader = new BackupArchiveReader(Path.of(System.getProperty("java.io.tmpdir")), BackupRestoreLimits.forProfile(web));
+        this.archiveWriter = new BackupArchiveWriter(objectMapper, BackupCreationLimits.forProfile(web));
+        this.restoreValidator = new BackupRestoreValidator(objectMapper, web);
+        this.restoreExecutor = new DatabaseRestoreExecutor(jdbc, objectMapper, web);
         this.files = new BackupFileStore(storagePaths, retentionPolicy);
     }
 
@@ -120,10 +126,11 @@ public class BackupService {
     public BackupFile download(String filename) {
         RolePermissionPolicy.require(
                 AuthContext.current().role(),
-                RolePermissionPolicy.Permission.BACKUPS,
-                "只有会长或管理员可以下载备份"
+                web ? RolePermissionPolicy.Permission.BACKUP_ADMIN : RolePermissionPolicy.Permission.BACKUPS,
+                web ? "只有管理员可以下载完整备份" : "只有会长或管理员可以下载备份"
         );
         BackupFileStore.StoredFile stored = files.open(filename);
+        if (web) auditFile("DOWNLOAD_BACKUP", AuthContext.current().studentNo(), AuthContext.current().name(), filename);
         return new BackupFile(stored.filename(), stored.size(), stored.path());
     }
 
@@ -133,7 +140,10 @@ public class BackupService {
                 RolePermissionPolicy.Permission.BACKUP_ADMIN,
                 "只有管理员可以删除备份"
         );
-        files.delete(filename);
+        if (web) {
+            var user = AuthContext.current();
+            files.deleteWithAudit(filename, () -> auditFile("DELETE_BACKUP", user.studentNo(), user.name(), filename));
+        } else files.delete(filename);
     }
 
     public RestoreResult restore(MultipartFile file) {
@@ -168,11 +178,12 @@ public class BackupService {
             }
             BackupRestorePayload payload = new BackupRestorePayload(parsed.tableFiles(), clearInvalidContacts,
                     review.phoneCount(), review.qqCount());
+            if (web) requireSpace(payload);
             RestoreResult result = transactions.execute(status -> {
                 BackupItem safetyBackup = createBackup(
                         current.studentNo(),
                         current.name(),
-                        "恢复前安全备份"
+                        "恢复前安全备份", true
                 );
                 try {
                     return restorePayload(payload, safetyBackup, current);
@@ -185,14 +196,44 @@ public class BackupService {
                 }
             });
             tokenService.revokeAll();
+            if (deviceProofs != null) deviceProofs.reset();
             return result;
         }
+    }
+
+    private void requireSpace(BackupRestorePayload payload) {
+        try {
+            long bytes = 0;
+            for (Path file : payload.tableFiles().values()) bytes += java.nio.file.Files.size(file);
+            long pageBytes = jdbc.queryForObject("PRAGMA page_size", Long.class);
+            long current = pageBytes * jdbc.queryForObject("PRAGMA page_count", Long.class);
+            Path database = Path.of(jdbc.queryForObject("SELECT file FROM pragma_database_list WHERE name='main'", String.class));
+            if (java.nio.file.Files.getFileStore(database).getUsableSpace() < (current + bytes) * 3 + 16L * 1024 * 1024) {
+                throw ApiException.badRequest("可用空间不足，无法安全恢复");
+            }
+        } catch (IOException ex) {
+            throw ApiException.badRequest("无法核实磁盘可用空间");
+        }
+    }
+
+    private void auditFile(String action, String number, String name, String filename) {
+        transactions.executeWithoutResult(status -> {
+            int inserted = jdbc.update("""
+                    INSERT INTO operation_logs(operator_student_no,operator_name,action_type,target_type,reason)
+                    VALUES (?,?,?,'maintenance_backups',?)
+                    """, number, name, action, filename);
+            if (inserted != 1) throw new IllegalStateException("备份审计失败");
+        });
+    }
+
+    private BackupItem createBackup(String number, String name, String reason) {
+        return createBackup(number, name, reason, false);
     }
 
     private synchronized BackupItem createBackup(
             String operatorStudentNo,
             String operatorName,
-            String reason
+            String reason, boolean safety
     ) {
         BackupFileStore.PendingBackup pending = null;
         try {
@@ -203,8 +244,25 @@ public class BackupService {
                     exporter,
                     BACKUP_README
             );
-            files.publish(pending);
-            return toItem(files.describe(pending.target()));
+            if (!web) {
+                files.publish(pending);
+                return toItem(files.describe(pending.target()));
+            }
+            files.moveIntoPlace(pending);
+            BackupItem item;
+            try {
+                item = toItem(files.describe(pending.target()));
+                // 安全备份由恢复审计关联。即使恢复失败也保留，且不触发旧文件淘汰。
+                if (!safety) auditFile("CREATE_BACKUP", operatorStudentNo, operatorName, item.filename());
+            } catch (RuntimeException | Error ex) {
+                java.nio.file.Files.deleteIfExists(pending.target());
+                throw ex;
+            }
+            if (!safety) {
+                var published = pending;
+                com.ca.attendance.common.TransactionCommitActions.runAfterCommit(() -> files.prune(published));
+            }
+            return item;
         } catch (RuntimeException ex) {
             files.discard(pending);
             throw ex;
@@ -232,7 +290,7 @@ public class BackupService {
 
     private void logRestore(AuthUser current, RestoreResult result) {
         Long operatorId = userIdExists(current.id()) ? current.id() : null;
-        jdbc.update("""
+        int inserted = jdbc.update("""
                 INSERT INTO operation_logs (
                   operator_user_id, operator_student_no, operator_name, action_type, target_type,
                   target_id, before_data, after_data, reason
@@ -245,6 +303,7 @@ public class BackupService {
                 toJson(result),
                 "管理员恢复备份，恢复前自动备份：" + result.safetyBackup().filename()
         );
+        if (inserted != 1) throw ApiException.badRequest("恢复审计失败，未修改原数据");
     }
 
     private boolean userIdExists(long id) {
@@ -271,7 +330,14 @@ public class BackupService {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("system", "计算机协会本地管理系统");
         metadata.put("database", "SQLite");
-        metadata.put("schemaVersion", BackupSchema.SCHEMA_VERSION);
+        metadata.put("schemaVersion", web ? BackupSchema.WEB_SCHEMA_VERSION : BackupSchema.SCHEMA_VERSION);
+        if (web) {
+            Integer version = jdbc.queryForObject("PRAGMA user_version", Integer.class);
+            if (!Integer.valueOf(DatabaseMigrator.WEB_VERSION).equals(version)) {
+                throw ApiException.badRequest("数据库版本不匹配，无法生成 Web 备份");
+            }
+            metadata.put("databaseVersion", version);
+        }
         metadata.put("createdAt", LocalDateTime.now());
         metadata.put("operatorStudentNo", operatorStudentNo);
         metadata.put("operatorName", operatorName);

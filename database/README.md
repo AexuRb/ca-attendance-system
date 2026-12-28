@@ -4,7 +4,7 @@ SQLite 由后端内嵌使用，不需要安装数据库服务或手工执行 SQL
 
 ## 结构来源
 
-运行时结构以 [版本迁移目录](../backend/src/main/resources/db/sqlite/) 和 [DatabaseMigrator](../backend/src/main/java/com/ca/attendance/config/DatabaseMigrator.java) 为准。启动按 `PRAGMA user_version` 依次升级并执行完整性检查。当前版本为 12。
+运行时结构以 [版本迁移目录](../backend/src/main/resources/db/sqlite/) 和 [DatabaseMigrator](../backend/src/main/java/com/ca/attendance/config/DatabaseMigrator.java) 为准。启动按 `PRAGMA user_version` 依次升级并执行完整性检查。3.6.7 Windows 版为 V12。4.0 的 `web` 配置显式迁移至 V14，不能用旧程序打开已升级的库。新版使用格式 7 备份，详见[数据库与并发设计](../docs/数据库与并发设计.md)。
 
 - V7 移除旧排班例外和调班表，保留固定周表。
 - V8 引入持久化维修编号序列，永久删除后不复用编号。

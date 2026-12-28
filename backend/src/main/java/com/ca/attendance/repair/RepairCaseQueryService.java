@@ -63,6 +63,10 @@ public class RepairCaseQueryService {
         this.users = users;
     }
 
+    public List<RepairCaseItem> activeCases() {
+        return queryCases("WHERE r.deleted_at IS NULL");
+    }
+
     List<RepairCaseItem> list(String keyword, String status, LocalDate from, LocalDate to) {
         LocalDate start = from == null ? LocalDate.of(LocalDate.now().getYear(), 1, 1) : from;
         LocalDate end = to == null ? LocalDate.now() : to;

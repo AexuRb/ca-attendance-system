@@ -134,9 +134,12 @@ class ExistingDatabaseImportVerificationTest {
     }
 
     @Test void generatedMemberTemplateCreatesAndUpdatesAllFieldsWithoutLosingIdsOrOptionalData() throws Exception {
+        // 3.6.7 起联系方式必须满足格式。用 20 位 QQ 同时验证文本精度。
+        String phone = "13000000000";
+        String qq = "10000000000000000001";
         MockMultipartFile first;
         try (var workbook = WorkbookFactory.create(new ByteArrayInputStream(memberTemplates.generate().bytes()))) {
-            fill(workbook.getSheetAt(0), 1, A, "导入验证成员甲", "00000000000", "虚构学院", LocalDate.now().getYear()+"级", "000000001");
+            fill(workbook.getSheetAt(0), 1, A, "导入验证成员甲", phone, "虚构学院", LocalDate.now().getYear()+"级", qq);
             fill(workbook.getSheetAt(0), 3000, LONG_ID, "导入验证成员乙", "", "", "", "");
             first = file(bytes(workbook));
         }
@@ -145,7 +148,7 @@ class ExistingDatabaseImportVerificationTest {
         assertTrue(preview.valid()); assertEquals(2, preview.created()); assertEquals(before, snapshot(), "Preview is read only");
         assertEquals(2, users.importMembers(first, preview.token()).created());
         var created = jdbc.queryForMap("SELECT * FROM users WHERE student_no=?", A);
-        assertEquals("00000000000", created.get("phone")); assertEquals("000000001", created.get("qq"));
+        assertEquals(phone, created.get("phone")); assertEquals(qq, created.get("qq"));
         assertEquals("虚构学院", created.get("major")); assertEquals("MEMBER", created.get("role"));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE student_no=?", Integer.class, LONG_ID));
         var changed = workbook(MEMBER_HEADERS, new String[]{A, "导入验证成员更新", "", "", "", ""});
@@ -162,6 +165,8 @@ class ExistingDatabaseImportVerificationTest {
     @Test void memberInvalidMixedRowsAndDuplicateIdsRejectTheWholeBatch() throws Exception {
         for (var file : List.of(
                 workbook(MEMBER_HEADERS, new String[]{A,"导入验证成员甲"}, new String[]{B,""}),
+                workbook(MEMBER_HEADERS, new String[]{A,"导入验证成员甲"}, new String[]{B,"导入验证成员乙","00000000000"}),
+                workbook(MEMBER_HEADERS, new String[]{A,"导入验证成员甲"}, new String[]{B,"导入验证成员乙","","","","000000001"}),
                 workbook(MEMBER_HEADERS, new String[]{A,"导入验证成员甲"}, new String[]{A,"导入验证成员乙"}))) {
             var before = snapshot();
             assertFalse(users.previewImport(file).valid());

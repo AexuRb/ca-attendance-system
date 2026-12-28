@@ -15,6 +15,12 @@ import java.util.List;
 @Service
 public class MaintenanceSummaryService {
     private final JdbcTemplate jdbc;
+    private boolean web;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void profile(org.springframework.core.env.Environment env) {
+        web = env.matchesProfiles("web");
+    }
     private final BackupService backups;
 
     public MaintenanceSummaryService(JdbcTemplate jdbc, BackupService backups) {
@@ -83,6 +89,10 @@ public class MaintenanceSummaryService {
                         role == Role.ADMIN ? "sensitive" : "steady"
                 )
         );
+
+        if (web && role != Role.ADMIN) {
+            datasets = datasets.stream().filter(item -> !"operation_logs".equals(item.key())).toList();
+        }
 
         BackupOverview backupOverview = new BackupOverview(
                 backupItems.size(),

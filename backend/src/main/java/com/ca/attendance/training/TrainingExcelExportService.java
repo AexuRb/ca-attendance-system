@@ -28,6 +28,13 @@ import java.util.Map;
 
 @Service
 public class TrainingExcelExportService {
+    private boolean web;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configure(org.springframework.core.env.Environment env) {
+        web = env.matchesProfiles("web");
+    }
+
     ExportDocument generateImportTemplate(TrainingSessionItem session, BigDecimal defaultDuration) {
         String filename = session == null
                 ? "培训名单导入模板.xlsx"
@@ -85,15 +92,15 @@ public class TrainingExcelExportService {
         ExcelImportTemplateGuide.write(workbook, "培训参与名单导入模板", target, List.of(
                 new Section("一、填写规则", List.of(
                         new Item("填写位置", "第一张表", "在“参与名单”第2行起填写，一行一人。保留第1行表头，不添加标题或说明行。"),
-                        new Item("学号", "条件必填", "1—32位数字，按文本填写。留空时，姓名必须唯一匹配已有成员；外部人员、重名或无法匹配的主讲人必须补填学号。"),
+                        new Item("学号", "条件必填", web ? "只允许已建档成员，重名时须填写学号。" : "1—32位数字，按文本填写。留空时，姓名必须唯一匹配已有成员；外部人员、重名或无法匹配的主讲人必须补填学号。"),
                         new Item("姓名", "必填", "填写实际参与人的姓名。填写已有学号时，最终姓名以系统成员资料为准。"),
                         new Item("时长", "可留空", "单位：小时。可填1.5、2小时等，接受h/H/小时/时后缀；范围0—999.99，四舍五入保留两位小数。时长计入培训和合计时长。"),
                         new Item("备注", "可选", "填写本次培训的参与备注。更新已有记录时，留空会清除原备注。")
                 )),
                 new Section("二、导入后会发生什么", List.of(
                         new Item("已有参与记录", "更新，不累加", "同一培训中已有学号更新姓名、时长和备注。文件未包含的参与记录保持不变。"),
-                        new Item("未建档学号", "外部参与记录", "保存到本次培训，不创建成员账号。"),
-                        new Item("时长留空", "按目标培训计算", "采用导入时目标培训的起止时间；没有有效起止时间则为0。已填数字不会随培训时间变化自动更新。"),
+                        web ? new Item("未建档学号", "禁止导入", "请先在成员名册建档。") : new Item("未建档学号", "外部参与记录", "保存到本次培训，不创建成员账号。"),
+                        new Item("时长留空", "按目标培训计算", web ? "优先使用本场统一时长，未设置时按有效起止时间计算。" : "采用导入时目标培训的起止时间；没有有效起止时间则为0。已填数字不会随培训时间变化自动更新。"),
                         new Item("参与人员", "按实际名单填写", "首表不预填任何人员。需要登记主讲人的参与记录时，请自行填写其学号、姓名和时长。"),
                         new Item("重复或其他错误", "整批不写入", "同一文件学号不能重复；学号留空时姓名不能重复。任意校验错误都需修正后重新校验。")
                 )),
@@ -107,7 +114,7 @@ public class TrainingExcelExportService {
         ));
         ExcelImportTemplateGuide.examples(workbook, headers, List.of(
                 List.of("000001", "示例成员甲", "1.5", "参与备注示例"),
-                List.of("00123456789012345678901234567890", "示例外部人员乙", "2小时", "")
+                List.of("00123456789012345678901234567890", web ? "示例成员乙" : "示例外部人员乙", "2小时", "")
         ), "姓名和学号示例均为虚构，学号保留前导零。时长可留空按目标培训计算；备注留空在更新时会清除原备注。");
         workbook.setActiveSheet(0);
     }

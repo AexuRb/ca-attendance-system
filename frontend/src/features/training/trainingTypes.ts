@@ -17,6 +17,8 @@ export interface TrainingSession {
 }
 
 export interface TrainingParticipant {
+  signedAt?: string;
+  webRevision?: string;
   id: number;
   sessionId: number;
   userId?: number;

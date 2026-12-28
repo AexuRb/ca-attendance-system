@@ -16,9 +16,13 @@ record BackupCreationLimits(
     }
 
     static BackupCreationLimits defaults() {
+        return forProfile(false);
+    }
+
+    static BackupCreationLimits forProfile(boolean web) {
         return new BackupCreationLimits(
                 128L * 1024 * 1024,
-                16,
+                web ? BackupSchema.tables(true).size() + 2 : 16,
                 128L * 1024 * 1024,
                 256L * 1024 * 1024
         );

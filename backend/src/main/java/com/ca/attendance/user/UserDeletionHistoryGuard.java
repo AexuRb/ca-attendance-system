@@ -1,5 +1,8 @@
 package com.ca.attendance.user;
 
+import com.ca.attendance.log.AuditKinds;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -10,8 +13,16 @@ import java.util.List;
 public class UserDeletionHistoryGuard {
     private final JdbcTemplate jdbc;
 
+    private final boolean web;
+
     public UserDeletionHistoryGuard(JdbcTemplate jdbc) {
+        this(jdbc, null);
+    }
+
+    @Autowired
+    public UserDeletionHistoryGuard(JdbcTemplate jdbc, Environment env) {
         this.jdbc = jdbc;
+        this.web = env != null && env.matchesProfiles("web");
     }
 
     public List<String> findReferences(long userId) {
@@ -86,9 +97,9 @@ public class UserDeletionHistoryGuard {
                 SELECT EXISTS (
                   SELECT 1
                   FROM operation_logs
-                  WHERE operator_user_id = ?
+                  WHERE operator_user_id = ? %s
                 )
-                """, userId);
+                """.formatted(web ? "AND NOT " + AuditKinds.FAILED_ATTEMPT : ""), userId);
     }
 
     private boolean hasMemberManagementHistory(long userId) {

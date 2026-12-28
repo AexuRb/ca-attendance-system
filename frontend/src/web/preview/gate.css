@@ -1,0 +1,184 @@
+.gate {
+  min-height: 100dvh;
+  align-content: center;
+  padding: clamp(16px, 5vw, 68px);
+  background: var(--web-canvas);
+  font-family: var(--web-font);
+  --title-font: var(--theme-title-font, inherit);
+}
+.gate-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  width: min(100%, 500px);
+  margin: auto;
+}
+.gate-title {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+.gate-title img {
+  flex: none;
+  object-fit: contain;
+  padding: 6px;
+  border-radius: var(--web-inner);
+  background: white;
+  box-shadow: var(--shadow);
+}
+.gate-title h1 {
+  font-size: clamp(20px, 3vw, 30px);
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+.gate :deep(.web-card) {
+  background: var(--theme-surface, white);
+  box-shadow: var(--web-lift);
+  border-radius: var(--web-panel);
+}
+.welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
+.gate-form {
+  align-content: center;
+  gap: 24px;
+  background: linear-gradient(160deg, white 55%, var(--theme-workspace));
+}
+.gate-form h2 svg,
+.state-icon {
+  display: grid;
+  place-items: center;
+  background: var(--web-selected);
+  border-radius: var(--web-inner);
+  color: white;
+  box-shadow: var(--web-selected-shadow);
+}
+.gate-form h2 svg {
+  width: 36px;
+  height: 36px;
+  padding: 8px;
+  border-radius: var(--ui-radius-control);
+}
+.message {
+  text-align: center;
+}
+.message h2 {
+  justify-content: center;
+}
+.state-icon {
+  width: 56px;
+  height: 56px;
+  margin: 4px auto;
+}
+.state-icon svg {
+  width: 28px;
+  height: 28px;
+}
+.gate .single button[data-button-kind],
+.gate-form form button {
+  --ui-button-min-height: 48px;
+}
+.gate-form form {
+  gap: 22px;
+}
+.single {
+  width: min(100%, 510px);
+  margin: auto;
+}
+.gate .device-actions {
+  padding-top: 0;
+  --ui-button-min-height: 38px;
+  --ui-button-font-size: 13px;
+}
+.device-actions small {
+  margin-right: auto;
+}
+.gate .device-actions button {
+  padding-inline: 12px;
+  gap: 6px;
+}
+.gate .device-actions svg {
+  width: 16px;
+  height: 16px;
+  color: var(--theme-accent);
+}
+@media (max-width: 500px) {
+  .gate .device-actions, .gate .device-actions .actions {
+    justify-content: center;
+  }
+  .device-actions small {
+    margin-right: 0;
+    width: 100%;
+    text-align: center;
+  }
+}
+@media (pointer: coarse) {
+  .gate .device-actions {
+    --ui-button-min-height: 44px;
+  }
+}
+.qr {
+  width: 180px;
+  max-width: 100%;
+  margin: auto;
+  box-shadow:
+    0 0 0 6px white,
+    0 0 0 7px var(--web-hairline);
+  image-rendering: pixelated;
+}
+.pair-code {
+  text-align: center;
+  font-size: 28px;
+  letter-spacing: 6px;
+}
+.center {
+  text-align: center;
+}
+@media (min-width: 731px) {
+  .gate-form { padding: 32px; }
+  .single { padding: 32px; }
+}
+@media (max-width: 730px) {
+  .welcome {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gate-title img {
+    width: 38px;
+    height: 38px;
+  }
+  .gate-title {
+    margin-bottom: 0;
+  }
+}
+.password-help {
+  margin-block: -12px;
+  font-size: 13px;
+}
+.password-help .hint-toggle {
+  color: var(--theme-accent);
+  min-height: 38px;
+  gap: 5px;
+}
+.hint-toggle svg { width: 15px; height: 15px; }
+.hint-toggle[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.hint-body {
+  padding: 13px 16px;
+  background: var(--web-group);
+  border-radius: var(--web-inner);
+  line-height: 1.6;
+  margin: 2px 0 10px;
+}
+.hint-body p { margin-top: 6px; }
+.hint-body b { color: var(--theme-ink); font-weight: 600; white-space: nowrap; }
+@media (prefers-reduced-motion: no-preference) {
+  .hint-body { animation: reveal-hint 160ms ease-out; }
+  .hint-toggle svg { transition: transform 160ms ease-out; }
+}
+@keyframes reveal-hint { from { opacity: 0; transform: translateY(-3px); } }
+@media (pointer: coarse) {
+  .password-help .hint-toggle { min-height: 44px; }
+}

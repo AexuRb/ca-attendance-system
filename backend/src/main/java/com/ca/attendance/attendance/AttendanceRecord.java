@@ -32,5 +32,5 @@ public record AttendanceRecord(
         String effectiveStatus,
         String source,
         String manualReason
-) {
+) implements com.ca.attendance.common.WebRevisions.Row {
 }

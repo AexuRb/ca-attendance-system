@@ -1,5 +1,6 @@
 package com.ca.attendance.access;
 
+import org.springframework.context.annotation.Profile;
 import org.apache.catalina.connector.Connector;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.tomcat.TomcatWebServerFactory;
@@ -7,6 +8,7 @@ import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
 import org.springframework.context.annotation.Configuration;
 
+@Profile("!web")
 @Configuration
 public class RemoteAccessConfiguration implements WebServerFactoryCustomizer<TomcatServletWebServerFactory> {
     private final int remotePort;

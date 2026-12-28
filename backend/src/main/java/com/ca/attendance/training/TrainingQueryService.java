@@ -243,6 +243,19 @@ public class TrainingQueryService {
         return new SessionQuery(where.toString(), args);
     }
 
+    public List<TrainingSessionItem> activeSessions() {
+        return querySessions("WHERE s.status <> 'ARCHIVED'");
+    }
+
+    public List<TrainingParticipantItem> activeParticipants() {
+        return jdbc.query("""
+                SELECT p.*, cb.name AS created_by_name, ub.name AS updated_by_name
+                FROM training_participants p JOIN training_sessions s ON s.id = p.session_id
+                LEFT JOIN users cb ON cb.id=p.created_by LEFT JOIN users ub ON ub.id=p.updated_by
+                WHERE s.status <> 'ARCHIVED'
+                """, participantMapper);
+    }
+
     private List<TrainingSessionItem> querySessions(String where, Object... args) {
         return querySessions(where, Arrays.asList(args), null, null);
     }

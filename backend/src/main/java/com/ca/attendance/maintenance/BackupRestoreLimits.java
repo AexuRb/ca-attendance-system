@@ -16,9 +16,13 @@ record BackupRestoreLimits(
     }
 
     static BackupRestoreLimits defaults() {
+        return forProfile(false);
+    }
+
+    static BackupRestoreLimits forProfile(boolean web) {
         return new BackupRestoreLimits(
                 128L * 1024 * 1024,
-                16,
+                web ? BackupSchema.tables(true).size() + 2 : 16,
                 128L * 1024 * 1024,
                 256L * 1024 * 1024
         );

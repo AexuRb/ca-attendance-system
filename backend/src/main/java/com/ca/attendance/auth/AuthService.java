@@ -55,6 +55,7 @@ public class AuthService {
             String passwordHash = candidate.map(UserRepository.UserLoginRow::passwordHash)
                     .orElse(MISSING_USER_PASSWORD_HASH);
             boolean passwordMatches = passwordEncoder.matches(password, passwordHash);
+            if (context.web()) user = candidate.orElse(null);
             if (candidate.isEmpty() || !passwordMatches) {
                 throw ApiException.unauthorized("学号或密码错误");
             }
@@ -70,9 +71,11 @@ public class AuthService {
             authenticationEvents.recordFailure(user, studentNo, context, ex.getMessage(), failure.lockedNow());
             throw ex;
         }
-        authenticationEvents.recordSuccess(user, studentNo, context);
+        long loginId = authenticationEvents.recordSuccess(user, studentNo, context);
         loginAttempts.recordSuccess(studentNo, context);
-        String token = tokenService.issue(user.id(), user.studentNo(), user.name(), user.role());
+        String token = loginId > 0
+                ? tokenService.issue(user.id(), user.studentNo(), user.name(), user.role(), loginId)
+                : tokenService.issue(user.id(), user.studentNo(), user.name(), user.role());
         return new LoginResponse(token, user.id(), user.studentNo(), user.name(), user.role().name(), user.mustChangePassword());
     }
 
@@ -102,6 +105,19 @@ public class AuthService {
         TransactionCommitActions.runAfterCommit(() -> tokenService.revokeUser(current.id()));
     }
 
+    void verifyCurrent(String password, LoginContext context) {
+        var current = AuthContext.current();
+        loginAttempts.requireAllowed(current.studentNo(), context);
+        var user = users.findLoginByStudentNo(current.studentNo())
+                .orElseThrow(() -> ApiException.unauthorized("账号不存在"));
+        if (user.id() != current.id() || !passwordEncoder.matches(password, user.passwordHash())) {
+            var failure = loginAttempts.recordFailure(current.studentNo(), context);
+            authenticationEvents.recordVerificationFailure(user, context, failure.lockedNow());
+            throw ApiException.unauthorized("身份确认失败");
+        }
+        loginAttempts.recordSuccess(current.studentNo(), context);
+    }
+
     public void logout(String token) {
         tokenService.revoke(token);
     }
@@ -109,7 +125,10 @@ public class AuthService {
     public record LoginResponse(String token, long id, String studentNo, String name, String role, boolean mustChangePassword) {
     }
 
-    public record LoginContext(boolean remote, String clientAddress, String userAgent) {
+    public record LoginContext(boolean remote, String clientAddress, String userAgent, boolean web) {
+        public LoginContext(boolean remote, String clientAddress, String userAgent) {
+            this(remote, clientAddress, userAgent, false);
+        }
         public static LoginContext local() {
             return new LoginContext(false, "127.0.0.1", "local");
         }

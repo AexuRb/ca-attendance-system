@@ -4,6 +4,7 @@ import com.ca.attendance.common.ApiException;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import org.springframework.core.io.InputStreamSource;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +33,17 @@ final class BackupArchiveReader {
 
     ExtractedBackupArchive extract(MultipartFile file, Set<String> supportedEntries) {
         validateUpload(file);
+        return extractStream(file, supportedEntries);
+    }
+
+    ExtractedBackupArchive extract(Path path, Set<String> supportedEntries) throws IOException {
+        if (!Files.isRegularFile(path) || Files.size(path) == 0 || Files.size(path) > limits.maxArchiveBytes()) {
+            throw ApiException.badRequest("备份文件不存在、为空或过大");
+        }
+        return extractStream(() -> Files.newInputStream(path), supportedEntries);
+    }
+
+    private ExtractedBackupArchive extractStream(InputStreamSource file, Set<String> supportedEntries) {
         Path directory = createTemporaryDirectory();
         Map<String, Path> entries = new LinkedHashMap<>();
         boolean completed = false;

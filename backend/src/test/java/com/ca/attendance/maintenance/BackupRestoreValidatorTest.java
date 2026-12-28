@@ -34,6 +34,52 @@ class BackupRestoreValidatorTest {
     }
 
     @Test
+    void webRejectsLegacyMissingOrMismatchedVersionsBeforeTableImport() throws Exception {
+        var web = new BackupRestoreValidator(objectMapper, true);
+        for (var entries : List.of(requiredEmptyEntries(), currentEmptyEntries())) {
+            try (var archive = extract(entries)) {
+                assertTrue(assertThrows(ApiException.class, () -> web.parse(archive)).getMessage().contains("V14"));
+            }
+        }
+        var tables = BackupSchema.tables(true);
+        var entries = new LinkedHashMap<String, byte[]>();
+        for (String table : tables) entries.put(table + ".json", objectMapper.writeValueAsBytes(List.of()));
+        var metadata = new LinkedHashMap<String, Object>();
+        metadata.put("database", "SQLite");
+        metadata.put("tables", tables);
+        metadata.put("schemaVersion", 7);
+        for (int version : List.of(0, 12, 13, 15, 14)) {
+            if (version != 0) metadata.put("databaseVersion", version);
+            entries.put("metadata.json", objectMapper.writeValueAsBytes(metadata));
+            try (var archive = extract(entries, web)) {
+                if (version == 14) assertTrue(web.parse(archive).tableFiles().keySet().containsAll(tables));
+                else assertTrue(assertThrows(ApiException.class, () -> web.parse(archive)).getMessage().contains("V14"));
+            }
+        }
+    }
+
+    @Test
+    void webChecksRepairIntakeFieldsInExistingSettingsTable() throws Exception {
+        var web = new BackupRestoreValidator(objectMapper, true);
+        var tables = BackupSchema.tables(true);
+        var entries = new LinkedHashMap<String, byte[]>();
+        for (String table : tables) entries.put(table + ".json", objectMapper.writeValueAsBytes(List.of()));
+        entries.put("metadata.json", objectMapper.writeValueAsBytes(Map.of("database", "SQLite",
+                "tables", tables, "schemaVersion", 7, "databaseVersion", 14)));
+        var intake = new com.ca.attendance.repair.RepairIntake("", "", List.of(), "", "", "", "", "", "", "", false, false);
+        for (var value : List.of(intake, Map.of("purposes", "invalid"))) {
+            var setting = new com.ca.attendance.settings.WebSettingsStore.Versioned<>(
+                    java.util.UUID.randomUUID().toString(), value);
+            var row = Map.of("setting_key", "web.repair.intake.1", "setting_value", objectMapper.writeValueAsString(setting));
+            entries.put("app_settings.json", objectMapper.writeValueAsBytes(List.of(row)));
+            try (var archive = extract(entries, web)) {
+                if (value == intake) assertTrue(web.parse(archive).tableFiles().containsKey("app_settings"));
+                else assertThrows(ApiException.class, () -> web.parse(archive));
+            }
+        }
+    }
+
+    @Test
     void acceptsLegacyArchiveWithoutOptionalTables() throws Exception {
         Map<String, byte[]> entries = requiredEmptyEntries();
 
@@ -222,6 +268,10 @@ class BackupRestoreValidatorTest {
     }
 
     private ExtractedBackupArchive extract(Map<String, byte[]> entries) throws Exception {
+        return extract(entries, validator);
+    }
+
+    private ExtractedBackupArchive extract(Map<String, byte[]> entries, BackupRestoreValidator validator) throws Exception {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         try (ZipOutputStream zip = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
             for (Map.Entry<String, byte[]> entry : entries.entrySet()) {

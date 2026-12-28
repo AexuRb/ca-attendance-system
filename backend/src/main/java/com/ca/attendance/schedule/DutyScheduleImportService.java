@@ -48,6 +48,8 @@ import static com.ca.attendance.common.JdbcTime.databaseTime;
 
 @Service
 public class DutyScheduleImportService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.common.ImportConfirmation confirmation;
     private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
     private static final int MAX_ROWS = 1000;
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
@@ -80,13 +82,22 @@ public class DutyScheduleImportService {
         return new ExportFile("部长排班导入模板.xlsx", workbookBytes(workbook -> writeTemplate(workbook, weekdays, periods)));
     }
 
+    @Transactional(readOnly=true)
     public ImportPreview preview(MultipartFile file) {
         requireManage(AuthContext.current());
-        return toPreview(parse(file));
+        var parsed=parse(file);
+        var snapshot=snapshot(parsed);
+        return toPreview(parsed,snapshot,confirmation==null ? null :
+                confirmation.preview("schedule",file,List.of(parsed,snapshot)));
     }
 
     @Transactional
     public ImportResult importSchedules(MultipartFile file) {
+        return importSchedules(file,null);
+    }
+
+    @Transactional
+    public ImportResult importSchedules(MultipartFile file,String token) {
         AuthUser current = AuthContext.current();
         requireManage(current);
         ParsedImport parsed = parse(file);
@@ -96,6 +107,7 @@ public class DutyScheduleImportService {
             throw ApiException.badRequest("排班文件校验未通过：" + rowText + " " + issue.message());
         }
 
+        if (confirmation!=null) confirmation.confirm(token,"schedule",file,List.of(parsed,snapshot(parsed)));
         int createdGroups = 0;
         int updatedGroups = 0;
         int archivedDuplicateSlots = 0;
@@ -256,12 +268,28 @@ public class DutyScheduleImportService {
         return new ParsedImport(sourceRows, groups, List.copyOf(issues));
     }
 
-    private ImportPreview toPreview(ParsedImport parsed) {
+    private Map<String,List<Map<String,Object>>> snapshot(ParsedImport parsed) {
+        Map<String,List<Map<String,Object>>> result=new java.util.LinkedHashMap<>();
+        for (var group:parsed.groups()) {
+            var key=group.key();
+            result.put(key.displayKey(),jdbc.queryForList("""
+                    SELECT s.id,s.enabled,s.updated_at,s.title,s.location,s.note,a.user_id,a.student_no_snapshot,
+                           a.name_snapshot,a.sort_order FROM duty_schedule_slots s
+                    LEFT JOIN duty_schedule_assignees a ON a.slot_id=s.id
+                    WHERE s.status='ACTIVE' AND s.weekday=? AND s.start_time=? AND s.end_time=?
+                    ORDER BY s.id,a.sort_order,a.id
+                    """,key.weekday(),databaseTime(key.startTime()),databaseTime(key.endTime())));
+        }
+        return result;
+    }
+
+    private ImportPreview toPreview(ParsedImport parsed, Map<String,List<Map<String,Object>>> snapshot,String token) {
         List<PreviewGroup> groups = parsed.groups().stream().map(group -> new PreviewGroup(
                 group.key().weekday(),
                 weekdayName(group.key().weekday()),
                 timeText(group.key().startTime()),
                 timeText(group.key().endTime()),
+                !snapshot.get(group.key().displayKey()).isEmpty(),
                 group.members().stream()
                         .map(member -> new PreviewMember(member.studentNo(), member.name()))
                         .toList()
@@ -273,7 +301,7 @@ public class DutyScheduleImportService {
                 groups.size(),
                 memberCount,
                 groups,
-                parsed.issues()
+                parsed.issues(), token
         );
     }
 
@@ -573,7 +601,7 @@ public class DutyScheduleImportService {
             int groupCount,
             int memberCount,
             List<PreviewGroup> groups,
-            List<ImportIssue> issues
+            List<ImportIssue> issues, String token
     ) {
     }
 
@@ -582,7 +610,7 @@ public class DutyScheduleImportService {
             String weekdayName,
             String startTime,
             String endTime,
-            List<PreviewMember> members
+            boolean existing, List<PreviewMember> members
     ) {
     }
 

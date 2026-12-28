@@ -36,7 +36,10 @@ public class OperationLogController {
                                          @RequestParam(required = false) String actionType,
                                          @RequestParam(required = false) String from,
                                          @RequestParam(required = false) String to) {
-        OperationLogQueryService.ExportFile file = logs.export(keyword, actionType, from, to);
+        return attachment(logs.export(keyword, actionType, from, to));
+    }
+
+    public static ResponseEntity<byte[]> attachment(OperationLogQueryService.ExportFile file) {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(file.filename(), StandardCharsets.UTF_8)

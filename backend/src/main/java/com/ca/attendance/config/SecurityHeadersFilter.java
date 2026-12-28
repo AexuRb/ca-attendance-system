@@ -27,14 +27,25 @@ public class SecurityHeadersFilter extends OncePerRequestFilter {
             "form-action 'self'"
     );
 
+    private String policy = CONTENT_SECURITY_POLICY;
+    private String camera = "()";
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void profile(org.springframework.core.env.Environment env) {
+        if (env.matchesProfiles("web")) {
+            camera = "(self)";
+            policy = CONTENT_SECURITY_POLICY.replace(" ws://127.0.0.1:* ws://localhost:*", "");
+        }
+    }
+
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        response.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+        response.setHeader("Content-Security-Policy", policy);
         response.setHeader("X-Content-Type-Options", "nosniff");
         response.setHeader("X-Frame-Options", "DENY");
         response.setHeader("Referrer-Policy", "no-referrer");
-        response.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+        response.setHeader("Permissions-Policy", "camera=" + camera + ", microphone=(), geolocation=()");
         filterChain.doFilter(request, response);
     }
 }

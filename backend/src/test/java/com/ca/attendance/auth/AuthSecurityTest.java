@@ -163,7 +163,8 @@ class AuthSecurityTest {
         when(users.findLoginByStudentNo("remote-account")).thenReturn(Optional.of(account));
         when(passwords.matches("correct-password", "hash")).thenReturn(true);
         when(tokenService.issue(2L, "remote-account", "测试账号", role)).thenReturn("remote-token");
-        when(jdbc.update(anyString(), org.mockito.ArgumentMatchers.any(LocalDateTime.class), eq(2L))).thenReturn(1);
+        when(jdbc.update(anyString(), org.mockito.ArgumentMatchers.any(LocalDateTime.class), eq(2L),
+                eq("remote-account"), eq("hash"), eq(role.name()))).thenReturn(1);
         AuthService service = new AuthService(users, jdbc, passwords, tokenService,
                 new RemoteAccessPolicy(8081), new LoginAttemptGuard(), new AuthenticationEventService(jdbc, logs));
         var response = service.login("remote-account", "correct-password",
@@ -186,7 +187,7 @@ class AuthSecurityTest {
         when(jdbc.update(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(LocalDateTime.class),
-                org.mockito.ArgumentMatchers.eq(3L)
+                eq(3L), eq("president"), eq("hash"), eq("PRESIDENT")
         )).thenReturn(1);
         AuthService service = new AuthService(
                 users, jdbc, passwords, tokenService,
@@ -222,7 +223,7 @@ class AuthSecurityTest {
         when(jdbc.update(
                 org.mockito.ArgumentMatchers.anyString(),
                 org.mockito.ArgumentMatchers.any(LocalDateTime.class),
-                org.mockito.ArgumentMatchers.eq(2L)
+                eq(2L), eq("minister"), eq("hash"), eq("MINISTER")
         )).thenReturn(1);
         AuthService service = new AuthService(
                 users, jdbc, passwords, tokenService,

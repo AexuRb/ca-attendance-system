@@ -43,10 +43,21 @@ class BackupContactPolicyTest {
         assertThat(BackupContactPolicy.restoreValue("users", "qq", 123456789L, true)).isNull();
     }
 
+    @Test void ignoredInsertCannotBeCountedAsARestoredRow() throws Exception {
+        Path users = directory.resolve("users.json");
+        Files.writeString(users, mapper.writeValueAsString(List.of(Map.of("id", 1L))));
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.update(startsWith("INSERT INTO users "), any(Object[].class))).thenReturn(0);
+        assertThatThrownBy(() -> new DatabaseRestoreExecutor(jdbc, mapper)
+                .restore(new BackupRestorePayload(Map.of("users", users))))
+                .isInstanceOf(ApiException.class).hasMessageContaining("未完整恢复");
+    }
+
     @Test void executorBindsOnlyBadContactsAsNullAndKeepsTwentyDigitQqAsString() throws Exception {
         Path users = directory.resolve("users.json");
         Files.writeString(users, mapper.writeValueAsString(List.of(Map.of("id", 1L, "phone", "中文", "qq", "12345678901234567890", "name", "合成成员"))));
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        when(jdbc.update(startsWith("INSERT INTO users "), any(Object[].class))).thenReturn(1);
         new DatabaseRestoreExecutor(jdbc, mapper).restore(new BackupRestorePayload(Map.of("users", users), true, 1, 0));
         var sql = org.mockito.ArgumentCaptor.forClass(String.class);
         var values = org.mockito.ArgumentCaptor.forClass(Object[].class);

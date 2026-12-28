@@ -20,6 +20,16 @@ class LoginAttemptGuardTest {
     );
 
     @Test
+    void webSourceLimitCoversDifferentAccountsButNotOtherAddresses() {
+        var guard = new LoginAttemptGuard(CLOCK);
+        guard.configure(new WebSecurityPolicy.Rules(12, 3, 8, 5, 10, 5));
+        var source = new AuthService.LoginContext(true, "203.0.113.1", "test");
+        for (int i=0; i<15; i++) guard.recordFailure("test" + i, source);
+        assertThatThrownBy(() -> guard.requireAllowed("different", source)).isInstanceOf(ApiException.class);
+        guard.requireAllowed("different", new AuthService.LoginContext(true, "203.0.113.2", "test"));
+    }
+
+    @Test
     void remoteFailuresAreCountedByAccountInsteadOfTunnelAddress() {
         LoginAttemptGuard guard = new LoginAttemptGuard(CLOCK);
 

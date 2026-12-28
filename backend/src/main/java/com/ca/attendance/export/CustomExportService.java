@@ -8,6 +8,7 @@ import com.ca.attendance.common.DownloadFilename;
 import com.ca.attendance.common.ExportRowLimit;
 import com.ca.attendance.common.SqlLike;
 import com.ca.attendance.common.Role;
+import com.ca.attendance.log.AuditKinds;
 import com.ca.attendance.log.OperationLogService;
 import com.ca.attendance.stats.StatsService;
 import org.apache.poi.ss.usermodel.BorderStyle;
@@ -40,6 +41,11 @@ import java.util.Set;
 
 @Service
 public class CustomExportService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.settings.AcademicCalendar calendar;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.auth.WebSecurityPolicy security;
+
     private static final int PREVIEW_ROWS = 12;
     private static final String PREVIEW_TOTAL_COLUMN = "__preview_total";
     private static final DateTimeFormatter FILE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss");
@@ -73,7 +79,8 @@ public class CustomExportService {
                         || RolePermissionPolicy.allows(
                                 current.role(),
                                 RolePermissionPolicy.Permission.OPERATION_LOGS))
-                .map(source -> new SourceOption(source.id(), source.label(), source.fields(), source.filters()))
+                .map(source -> new SourceOption(source.id(), source.label(),
+                        source.fields().stream().filter(field -> visible(current, field)).toList(), source.filters()))
                 .toList();
         return new ExportOptions(sources);
     }
@@ -82,6 +89,7 @@ public class CustomExportService {
         AuthUser current = AuthContext.current();
         requireExporter(current);
         PreparedExport prepared = prepare(request, current);
+        if (security != null && prepared.source().adminOnly()) security.requireRecentVerification();
         List<Map<String, Object>> rows = queryRows(prepared);
 
         String filename = filename(request.filename(), prepared.source().label());
@@ -123,6 +131,10 @@ public class CustomExportService {
         );
     }
 
+    private boolean visible(AuthUser user, FieldOption field) {
+        return calendar == null || user.role() == Role.ADMIN || !"lastLoginAt".equals(field.id());
+    }
+
     private PreparedExport prepare(ExportRequest request, AuthUser current) {
         if (request == null) {
             throw ApiException.badRequest("导出配置不能为空");
@@ -138,7 +150,21 @@ public class CustomExportService {
         }
 
         List<FieldOption> selectedFields = validateFields(source, request.fields());
-        Map<String, String> filters = validateFilters(source, request.filters());
+        if (selectedFields.stream().anyMatch(field -> !visible(current, field))) {
+            throw ApiException.forbidden("仅管理员可导出登录信息");
+        }
+        Map<String, String> raw = request.filters();
+        if (calendar != null && raw != null && raw.containsKey("range")) {
+            raw = new LinkedHashMap<>(raw);
+            String key = raw.remove("range");
+            if (key == null || raw.containsKey("from") || raw.containsKey("to")) {
+                throw ApiException.badRequest("学期范围与起止日期不能同时指定");
+            }
+            var dates = calendar.resolve(key);
+            raw.put("from",dates.from().toString());
+            raw.put("to",dates.to().toString());
+        }
+        Map<String, String> filters = validateFilters(source, raw);
         if (source.id().equals("stats") && (!filters.containsKey("from") || !filters.containsKey("to"))) {
             throw ApiException.badRequest("统计汇总需要开始日期和结束日期");
         }
@@ -247,14 +273,17 @@ public class CustomExportService {
             case "training" -> queryTraining(filters);
             case "schedule" -> querySchedule(filters);
             case "repairs" -> queryRepairs(filters);
-            case "logs" -> queryLogs(filters);
+            case "logs" -> queryLogs(filters, security != null);
             default -> throw ApiException.badRequest("导出数据源不存在");
         };
     }
 
     private QueryBuilder queryMembers(Map<String, String> filters) {
         QueryBuilder query = new QueryBuilder("""
-                SELECT u.student_no AS studentNo,
+                SELECT u.id AS memberId,
+                       CASE u.disassembly_assessment WHEN 'PASSED' THEN '通过' ELSE '未通过' END AS disassembly,
+                       CASE u.os_reinstall_assessment WHEN 'PASSED' THEN '通过' ELSE '未通过' END AS reinstall,
+                       u.student_no AS studentNo,
                        u.name AS name,
                        CASE u.role
                          WHEN 'MEMBER' THEN '成员'
@@ -273,6 +302,7 @@ public class CustomExportService {
                 FROM users u
                 WHERE 1 = 1
                 """);
+        if (calendar != null && AuthContext.current().role() != Role.ADMIN) query.append(" AND u.role <> 'ADMIN'");
         query.keyword(filters.get("keyword"), "u.student_no", "u.name", "u.phone", "u.major", "u.grade");
         query.equals(filters.get("role"), "u.role");
         query.equals(filters.get("status"), "u.status");
@@ -283,7 +313,7 @@ public class CustomExportService {
 
     private QueryBuilder queryAttendance(Map<String, String> filters) {
         QueryBuilder query = new QueryBuilder("""
-                SELECT a.duty_date AS dutyDate,
+                SELECT a.user_id AS memberId, u.grade AS grade, a.duty_date AS dutyDate,
                        a.student_no_snapshot AS studentNo,
                        a.name_snapshot AS name,
                        a.check_in_time AS checkInTime,
@@ -306,7 +336,7 @@ public class CustomExportService {
                        CASE a.within_duty_period WHEN 1 THEN '是' ELSE '否' END AS withinDutyPeriod,
                        CASE a.source WHEN 'PUBLIC' THEN '签到台' WHEN 'ADMIN_MANUAL' THEN '后台补录' ELSE a.source END AS source,
                        a.manual_reason AS reason
-                FROM attendance_records a
+                FROM attendance_records a LEFT JOIN users u ON u.id=a.user_id
                 WHERE 1 = 1
                 """);
         query.dateRange(filters, "a.duty_date");
@@ -318,7 +348,7 @@ public class CustomExportService {
 
     private QueryBuilder queryTraining(Map<String, String> filters) {
         QueryBuilder query = new QueryBuilder("""
-                SELECT s.training_date AS trainingDate,
+                SELECT s.id AS sessionId, p.user_id AS memberId, u.grade AS grade, s.training_date AS trainingDate,
                        s.title AS title,
                        s.start_time AS startTime,
                        s.end_time AS endTime,
@@ -327,9 +357,11 @@ public class CustomExportService {
                        p.student_no_snapshot AS studentNo,
                        p.name_snapshot AS name,
                        p.duration_hours AS durationHours,
+                       CASE WHEN p.source='KIOSK' THEN p.created_at END AS signedAt,
+                       CASE p.source WHEN 'KIOSK' THEN '现场签退' WHEN 'IMPORT' THEN '导入' ELSE '后台补录' END AS registration,
                        p.remark AS remark
                 FROM training_sessions s
-                LEFT JOIN training_participants p ON p.session_id = s.id
+                LEFT JOIN training_participants p ON p.session_id = s.id LEFT JOIN users u ON u.id=p.user_id
                 WHERE s.status <> 'ARCHIVED'
                 """);
         query.dateRange(filters, "s.training_date");
@@ -340,7 +372,10 @@ public class CustomExportService {
 
     private QueryBuilder querySchedule(Map<String, String> filters) {
         QueryBuilder query = new QueryBuilder("""
-                SELECT CASE s.weekday
+                SELECT s.id AS slotId,a.user_id AS memberId,
+                       CASE u.role WHEN 'ADMIN' THEN '管理员' WHEN 'PRESIDENT' THEN '会长' WHEN 'MINISTER' THEN '部长' ELSE '成员' END AS role,
+                       CASE WHEN a.id IS NOT NULL THEN ROUND((strftime('%s', s.end_time)-strftime('%s', s.start_time))/3600.0, 4) END AS plannedHours,
+                       CASE s.weekday
                          WHEN 1 THEN '星期一' WHEN 2 THEN '星期二' WHEN 3 THEN '星期三'
                          WHEN 4 THEN '星期四' WHEN 5 THEN '星期五' WHEN 6 THEN '星期六'
                          WHEN 7 THEN '星期日' ELSE CAST(s.weekday AS TEXT)
@@ -354,7 +389,7 @@ public class CustomExportService {
                        a.name_snapshot AS name,
                        a.sort_order + 1 AS sortOrder
                 FROM duty_schedule_slots s
-                LEFT JOIN duty_schedule_assignees a ON a.slot_id = s.id
+                LEFT JOIN duty_schedule_assignees a ON a.slot_id = s.id LEFT JOIN users u ON u.id=a.user_id
                 WHERE s.status = 'ACTIVE'
                 """);
         query.equals(filters.get("weekday"), "CAST(s.weekday AS TEXT)");
@@ -402,7 +437,7 @@ public class CustomExportService {
         return query;
     }
 
-    private QueryBuilder queryLogs(Map<String, String> filters) {
+    private QueryBuilder queryLogs(Map<String, String> filters, boolean web) {
         QueryBuilder query = new QueryBuilder("""
                 SELECT l.created_at AS createdAt,
                        l.operator_student_no AS operatorStudentNo,
@@ -413,15 +448,26 @@ public class CustomExportService {
                        l.reason AS reason,
                        l.before_data AS beforeData,
                        l.after_data AS afterData
-                FROM operation_logs l
+                FROM %s l
                 WHERE 1 = 1
-                """);
+                """.formatted(web ? AuditKinds.WEB_LOGS : "operation_logs"));
         query.dateTimeRange(filters, "l.created_at");
         query.keyword(filters.get("keyword"),
                 "l.operator_student_no", "l.operator_name", "l.action_type", "l.target_type", "l.reason");
         query.equals(filters.get("actionType"), "l.action_type");
         query.append(" ORDER BY l.created_at DESC, l.id DESC");
         return query;
+    }
+
+    // Internal identifiers are used only for grouping. The public projection is checked by ReportEngine.
+    List<Map<String, Object>> reportRows(String source, Map<String,String> dates) {
+        var rows = limited("logs".equals(source) ? queryLogs(dates, true) : query(source, dates));
+        ExportRowLimit.requireWithinLimit(rows.size(), "报表明细");
+        return rows;
+    }
+
+    static List<FieldOption> reportFields(String source) {
+        return SOURCES.stream().filter(s -> s.id().equals(source)).findFirst().orElseThrow().fields();
     }
 
     private List<Map<String, Object>> limited(QueryBuilder query) {
@@ -481,7 +527,7 @@ public class CustomExportService {
         };
     }
 
-    private void setCellValue(Cell cell, Object value) {
+    static void setCellValue(Cell cell, Object value) {
         if (value == null) {
             cell.setBlank();
         } else if (value instanceof Number number) {
@@ -493,7 +539,7 @@ public class CustomExportService {
         }
     }
 
-    private byte[] workbookBytes(WorkbookWriter writer) {
+    static byte[] workbookBytes(WorkbookWriter writer) {
         SXSSFWorkbook workbook = new SXSSFWorkbook(200);
         workbook.setCompressTempFiles(true);
         try (workbook; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -507,7 +553,7 @@ public class CustomExportService {
         }
     }
 
-    private CellStyle titleStyle(Workbook workbook) {
+    static CellStyle titleStyle(Workbook workbook) {
         CellStyle style = workbook.createCellStyle();
         Font font = workbook.createFont();
         font.setFontName("Microsoft YaHei");
@@ -517,7 +563,7 @@ public class CustomExportService {
         return style;
     }
 
-    private CellStyle headerStyle(Workbook workbook) {
+    static CellStyle headerStyle(Workbook workbook) {
         CellStyle style = borderedStyle(workbook);
         style.setFillForegroundColor(IndexedColors.PALE_BLUE.getIndex());
         style.setFillPattern(FillPatternType.SOLID_FOREGROUND);
@@ -530,7 +576,7 @@ public class CustomExportService {
         return style;
     }
 
-    private CellStyle textStyle(Workbook workbook) {
+    static CellStyle textStyle(Workbook workbook) {
         CellStyle style = borderedStyle(workbook);
         style.setVerticalAlignment(VerticalAlignment.CENTER);
         style.setWrapText(true);
@@ -540,7 +586,7 @@ public class CustomExportService {
         return style;
     }
 
-    private CellStyle borderedStyle(Workbook workbook) {
+    static CellStyle borderedStyle(Workbook workbook) {
         CellStyle style = workbook.createCellStyle();
         style.setBorderTop(BorderStyle.THIN);
         style.setBorderRight(BorderStyle.THIN);
@@ -831,7 +877,7 @@ public class CustomExportService {
         }
     }
 
-    private interface WorkbookWriter {
+    interface WorkbookWriter {
         void write(Workbook workbook);
     }
 }

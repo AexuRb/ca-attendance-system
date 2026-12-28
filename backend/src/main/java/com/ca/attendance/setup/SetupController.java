@@ -1,5 +1,6 @@
 package com.ca.attendance.setup;
 
+import org.springframework.context.annotation.Profile;
 import com.ca.attendance.auth.AuthService;
 import com.ca.attendance.access.RemoteAccessPolicy;
 import com.ca.attendance.common.ApiException;
@@ -13,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.InetAddress;
 
+@Profile("!web")
 @RestController
 @RequestMapping("/api/setup")
 public class SetupController {
