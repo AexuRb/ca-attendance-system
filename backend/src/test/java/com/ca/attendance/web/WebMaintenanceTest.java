@@ -69,8 +69,12 @@ class WebMaintenanceTest extends WebTestSupport {
         var second = login("MEMBER");
         call(first, get("/api/auth/me"), null, 401);
         call(second, post("/api/auth/change-password"), Map.of("oldPassword","test-only","newPassword","too-short"),400);
-        assertThat(call(admin, get(POLICY+"/events"), null, 200).toString()).contains("UNLOCK_USER","LOCKED")
-                .doesNotContain("test-only","incorrect");
+        // 受限尝试归入登录日志，管理员解锁单独归入安全事件。
+        assertThat(call(admin, get(POLICY+"/events"), null, 200).toString()).contains("UNLOCK_USER")
+                .doesNotContain("WEB_LOGIN_LOCKED", "test-only", "incorrect");
+        var attempts = call(admin, get("/api/logs/page?tab=LOGIN"), null, 200).get("items");
+        assertThat(attempts.toString()).contains("WEB_LOGIN_LOCKED", "WEB_LOGIN_FAILURE")
+                .doesNotContain("UNLOCK_USER", "test-only", "incorrect");
         clock.now = clock.now.plusSeconds(301);
         call(admin, multipart(BACKUPS+"/restore/preview"), null, 428);
         call(admin, post("/api/exports/excel"), Map.of("source","logs","fields",java.util.List.of("actionType")),428);
@@ -103,10 +107,16 @@ class WebMaintenanceTest extends WebTestSupport {
         var saved = call(admin, post(BACKUPS),null,200);
         ((tools.jackson.databind.node.ObjectNode) enabled.get("value")).put("enabled",false);
         call(admin, put(MAINTENANCE),enabled,200);
-        jdbc.update("UPDATE operation_logs SET created_at='2000-01-01' WHERE action_type='CREATE_BACKUP'");
+        // 同时老化登录尝试和备份审计，只有登录尝试应受登录保留天数影响。
+        call(null, post("/api/auth/login"), Map.of("studentNo","MEMBER","password","incorrect"), 401);
+        int backups = jdbc.update("UPDATE operation_logs SET created_at='2000-01-01' WHERE action_type='CREATE_BACKUP'");
+        assertThat(backups).isPositive();
+        assertThat(jdbc.update("UPDATE operation_logs SET created_at='2000-01-01' WHERE action_type='WEB_LOGIN_FAILURE'")).isPositive();
         jobs.runJobs();
         jobs.runJobs();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_logs WHERE action_type='PRUNE_LOGS'",Integer.class)).isOne();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_logs WHERE created_at='2000-01-01' AND action_type='WEB_LOGIN_FAILURE'", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_logs WHERE created_at='2000-01-01' AND action_type='CREATE_BACKUP'", Integer.class)).isEqualTo(backups);
         assertThat(call(admin, get("/api/maintenance/runtime"),null,200).get("jobFailed").asBoolean()).isFalse();
         assertThat(Files.exists(paths.backupDirectory().resolve(saved.get("filename").asString()))).isTrue();
     }
