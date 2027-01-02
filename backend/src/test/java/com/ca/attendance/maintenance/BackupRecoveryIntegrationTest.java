@@ -106,6 +106,34 @@ class BackupRecoveryIntegrationTest {
     }
 
     @Test
+    void offlineRestoreValidatesAndPublishesOnlyToANewDatabase() throws Exception {
+        Path root = Files.createDirectory(tempDirectory.resolve("new-root"));
+        Path target = root.resolve("data/attendance.db");
+        Path zip = storagePaths.backupDirectory().resolve(backups.create().filename());
+        OfflineRestore.restoreNew(zip, root);
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> OfflineRestore.restoreNew(zip, root));
+        try (Connection conn = DriverManager.getConnection("jdbc:sqlite:" + target);
+             Statement statement = conn.createStatement()) {
+            assertEquals(2, statement.executeQuery("SELECT COUNT(*) FROM users").getInt(1));
+            assertEquals(1, statement.executeQuery(
+                    "SELECT COUNT(*) FROM operation_logs WHERE action_type='RESTORE_BACKUP'").getInt(1));
+        }
+    }
+
+    @Test
+    void offlineRestoreCleansFailedImportAndRefusesOrphanedWal() throws Exception {
+        Path root = Files.createDirectory(tempDirectory.resolve("failure"));
+        jdbc.update("UPDATE users SET status='DISABLED' WHERE role='ADMIN'");
+        Path zip = storagePaths.backupDirectory().resolve(backups.create().filename());
+        assertThrows(IllegalArgumentException.class, () -> OfflineRestore.restoreNew(zip, root));
+        try (var entries = Files.list(root.resolve("data"))) {
+            assertEquals(0, entries.count());
+        }
+        Files.createFile(root.resolve("data/attendance.db-wal"));
+        assertThrows(java.nio.file.FileAlreadyExistsException.class, () -> OfflineRestore.restoreNew(zip, root));
+    }
+
+    @Test
     void restoreUsesOnePhysicalTransactionAndRevokesExistingTokens() throws Exception {
         BackupService.BackupItem source = backups.create();
         String token = tokens.issue(adminId, "9900000001", "测试管理员", Role.ADMIN);
@@ -142,6 +170,7 @@ class BackupRecoveryIntegrationTest {
     @Test
     void restoresEverySupportedTableAndPreservesRelationships() throws Exception {
         seedEveryBusinessTable();
+        jdbc.update("UPDATE repair_case_sequences SET updated_at = '2026-08-10 12:34:56' WHERE sequence_date = '20260810'");
         Map<String, Integer> expectedCounts = tableCounts();
         BackupService.BackupItem source = backups.create();
 
@@ -166,6 +195,8 @@ class BackupRecoveryIntegrationTest {
                 "SELECT case_no FROM repair_cases WHERE id = 501", String.class));
         assertEquals(7, jdbc.queryForObject(
                 "SELECT last_value FROM repair_case_sequences WHERE sequence_date = '20260810'", Integer.class));
+        assertEquals("2026-08-10 12:34:56", jdbc.queryForObject(
+                "SELECT updated_at FROM repair_case_sequences WHERE sequence_date = '20260810'", String.class));
         assertEquals("演练策略值", jdbc.queryForObject(
                 "SELECT setting_value FROM app_settings WHERE setting_key = 'recovery.drill.marker'", String.class));
         assertEquals(0, jdbc.queryForObject(

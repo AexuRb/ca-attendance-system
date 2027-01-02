@@ -1,0 +1,16 @@
+spring:
+  web:
+    resources:
+      add-mappings: false
+app:
+  storage:
+    root: ${APP_ROOT}
+  web:
+    origin: ${APP_WEB_ORIGIN}
+    update-key: ${APP_WEB_UPDATE_KEY:}
+    trust-local-proxy: ${APP_WEB_TRUST_LOCAL_PROXY:false}
+  remote:
+    port: 0
+server:
+  forward-headers-strategy: none
+  address: 127.0.0.1

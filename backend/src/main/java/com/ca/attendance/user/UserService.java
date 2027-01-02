@@ -40,6 +40,11 @@ import static com.ca.attendance.common.JdbcWriteChecks.requireOne;
 
 @Service
 public class UserService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.common.ImportConfirmation confirmation;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.common.WebRevisions versions;
+
     private static final int IMPORT_ISSUE_LIMIT = 20;
     private final UserRepository users;
     private final JdbcTemplate jdbc;
@@ -48,6 +53,19 @@ public class UserService {
     private final BackupService backups;
     private final TokenService tokens;
     private final UserDeletionHistoryGuard deletionHistory;
+
+    private WebInitialPassword webPasswords;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.auth.WebSecurityPolicy webSecurity;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useWebPasswords(WebInitialPassword policy) {
+        this.webPasswords = policy;
+    }
+
+    private String initialPassword(String number, String name) {
+        return webPasswords == null ? UserInputPolicy.defaultPassword(number) : webPasswords.generate(number, name);
+    }
 
     public UserService(UserRepository users, JdbcTemplate jdbc, PasswordEncoder passwordEncoder,
                        OperationLogService logs, BackupService backups, TokenService tokens,
@@ -104,8 +122,8 @@ public class UserService {
         Role role = parseRole(request.role() == null || request.role().isBlank() ? "MEMBER" : request.role());
         validateRoleAssignment(current.role(), null, role);
         String studentNo = UserInputPolicy.newStudentNo(request.studentNo());
-        String password = UserInputPolicy.defaultPassword(studentNo);
         String name = UserInputPolicy.name(request.name());
+        String password = initialPassword(studentNo, name);
         String phone = UserInputPolicy.phone(request.phone());
         String college = UserInputPolicy.college(request.major());
         String grade = UserInputPolicy.grade(request.grade());
@@ -164,7 +182,9 @@ public class UserService {
                 throw ApiException.badRequest("Excel 文件没有工作表");
             }
             ValidatedImport prepared = validateImportSheet(sheet, current, new ExcelCellTextReader(workbook));
-            if (previewToken != null && !previewToken.equals(importPreview(prepared).token())) {
+            if (confirmation != null) {
+                confirmation.confirm(previewToken,"members",file,importPreview(prepared).token());
+            } else if (previewToken != null && !previewToken.equals(importPreview(prepared).token())) {
                 throw ApiException.conflict("成员数据或文件已变化，请重新校验预览后确认");
             }
             ImportResult result = applyImport(prepared, current);
@@ -190,7 +210,10 @@ public class UserService {
         ExcelImportPolicy.validateFile(file, "成员");
         try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
             if (workbook.getNumberOfSheets() == 0) throw ApiException.badRequest("Excel 文件没有工作表");
-            return importPreview(validateImportSheet(workbook.getSheetAt(0), current, new ExcelCellTextReader(workbook)));
+            var preview = importPreview(validateImportSheet(workbook.getSheetAt(0), current, new ExcelCellTextReader(workbook)));
+            if (confirmation == null) return preview;
+            return new ImportPreview(preview.valid(),preview.created(),preview.updated(),preview.errorCount(),
+                    preview.errors(),preview.changes(),confirmation.preview("members",file,preview.token()),preview.warnings());
         } catch (ApiException ex) {
             throw ex;
         } catch (Exception ex) {
@@ -270,6 +293,7 @@ public class UserService {
         if (before.role() == Role.ADMIN && current.role() != Role.ADMIN) {
             throw ApiException.forbidden("只有管理员可以修改管理员账号");
         }
+        if (versions != null) versions.check(before);
         Role targetRole = request.role() == null || request.role().isBlank() ? before.role() : parseRole(request.role());
         validateRoleAssignment(current.role(), before.role(), targetRole);
         AssessmentStatus disassembly = parseAssessmentStatus(request.disassemblyAssessment(), "拆机考核");
@@ -334,6 +358,7 @@ public class UserService {
         String reason = UserInputPolicy.reason(request.reason());
         UserSummary before = users.findSummaryById(id).orElseThrow(() -> ApiException.notFound("用户不存在"));
         requireEditableAssessments(before.role(), disassembly, reinstall);
+        if (versions != null) versions.check(before);
         return applyAssessmentChanges(current, before, disassembly, reinstall, reason == null ? "修改成员考核状态" : reason);
     }
 
@@ -366,7 +391,7 @@ public class UserService {
 
     private void requireConductAssessments() {
         RolePermissionPolicy.require(AuthContext.current().role(), RolePermissionPolicy.Permission.SKILL_ASSESSMENT_CONDUCT,
-                "技能考核登记仅供本机部长使用");
+                versions == null ? "技能考核登记仅供本机部长使用" : "仅部长可使用本入口登记技能考核");
     }
 
     private UserSummary applyAssessmentChanges(AuthUser current, UserSummary before, AssessmentStatus disassembly,
@@ -414,11 +439,15 @@ public class UserService {
         if (target.role() == Role.ADMIN && current.role() != Role.ADMIN) {
             throw ApiException.forbidden("只有管理员可以重置管理员密码");
         }
+        if (webPasswords != null && current.role() != Role.ADMIN) {
+            throw ApiException.forbidden("仅管理员可重置密码");
+        }
         String password = request.newPassword();
         if (password == null || password.isBlank()) {
-            password = UserInputPolicy.defaultPassword(target.studentNo());
+            password = initialPassword(target.studentNo(), target.name());
         } else {
             password = UserInputPolicy.password(password);
+            if (webSecurity != null) webSecurity.current().validatePassword(password);
         }
         String reason = UserInputPolicy.reason(request.reason());
         int updated = jdbc.update("""
@@ -609,6 +638,7 @@ public class UserService {
                 }
                 if (!existing) studentNo = UserInputPolicy.newStudentNo(studentNo);
                 name = UserInputPolicy.name(candidate.name());
+                if (!existing && webPasswords != null) initialPassword(studentNo, name);
                 phone = UserInputPolicy.phone(candidate.phone());
                 college = UserInputPolicy.college(candidate.major());
                 grade = UserInputPolicy.grade(candidate.grade());
@@ -662,7 +692,7 @@ public class UserService {
                 requireOne(affected, "成员导入更新失败，请重试");
                 updated++;
             } else {
-                String password = UserInputPolicy.defaultPassword(studentNo);
+                String password = initialPassword(studentNo, name);
                 int affected = jdbc.update("""
                         INSERT INTO users (
                           student_no, name, password_hash, role, status, phone, major, grade, qq,

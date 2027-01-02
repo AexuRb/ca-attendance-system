@@ -31,5 +31,5 @@ public record RepairCaseItem(
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
         LocalDateTime deletedAt
-) {
+) implements com.ca.attendance.common.WebRevisions.Row {
 }

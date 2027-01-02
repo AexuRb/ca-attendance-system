@@ -1,6 +1,10 @@
 package com.ca.attendance.maintenance;
 
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.config.DatabaseMigrator;
+import com.ca.attendance.auth.WebSecurityPolicy;
+import com.ca.attendance.settings.AcademicCalendar;
+import com.ca.attendance.settings.WebSettingsController;
 import com.ca.attendance.user.AssessmentStatus;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
@@ -23,10 +27,16 @@ final class BackupRestoreValidator {
     private static final TypeReference<LinkedHashMap<String, Object>> ROW_TYPE = new TypeReference<>() {
     };
 
+    private final boolean web;
     private final ObjectMapper objectMapper;
     private final BackupRestoreValueConverter valueConverter;
 
     BackupRestoreValidator(ObjectMapper objectMapper) {
+        this(objectMapper, false);
+    }
+
+    BackupRestoreValidator(ObjectMapper objectMapper, boolean web) {
+        this.web = web;
         this.objectMapper = objectMapper;
         this.valueConverter = new BackupRestoreValueConverter(objectMapper);
     }
@@ -34,12 +44,19 @@ final class BackupRestoreValidator {
     BackupRestorePayload parse(ExtractedBackupArchive archive) {
         validateRequiredEntries(archive.names());
         Map<String, Object> metadata = readMetadata(archive.entry("metadata.json"));
-        int schemaVersion = validateSchemaVersion(metadata.get("schemaVersion"));
+        // Both online preflight/restore and offline restore must reject legacy archives before any write.
+        if (web && (!Integer.valueOf(BackupSchema.WEB_SCHEMA_VERSION).equals(metadata.get("schemaVersion"))
+                || !Integer.valueOf(DatabaseMigrator.WEB_VERSION).equals(metadata.get("databaseVersion"))
+                || !"SQLite".equals(metadata.get("database")))) {
+            throw ApiException.badRequest("仅支持 SQLite V" + DatabaseMigrator.WEB_VERSION
+                    + " 的 Web 完整备份（格式 " + BackupSchema.WEB_SCHEMA_VERSION + "）");
+        }
+        int schemaVersion = web ? BackupSchema.WEB_SCHEMA_VERSION : validateDesktopSchemaVersion(metadata.get("schemaVersion"));
         Set<String> tableNames = validateMetadata(metadata, schemaVersion);
         validateDeclaredEntries(archive.names(), tableNames);
 
         Map<String, Path> tableFiles = new LinkedHashMap<>();
-        for (String table : BackupSchema.RESTORE_TABLE_ORDER) {
+        for (String table : BackupSchema.tables(web)) {
             Path tableFile = archive.entry(table + ".json");
             if (tableFile == null) {
                 continue;
@@ -54,7 +71,7 @@ final class BackupRestoreValidator {
         Set<String> entries = new LinkedHashSet<>();
         entries.add("metadata.json");
         entries.add("README.txt");
-        BackupSchema.RESTORE_TABLE_ORDER.forEach(table -> entries.add(table + ".json"));
+        BackupSchema.tables(web).forEach(table -> entries.add(table + ".json"));
         return Set.copyOf(entries);
     }
 
@@ -82,7 +99,7 @@ final class BackupRestoreValidator {
             if (!(value instanceof String table) || table.isBlank()) {
                 throw ApiException.badRequest("备份表信息不正确");
             }
-            if (!BackupSchema.TABLE_COLUMNS.containsKey(table)) {
+            if (!BackupSchema.tables(schemaVersion == BackupSchema.WEB_SCHEMA_VERSION).contains(table)) {
                 throw ApiException.badRequest("备份表信息包含不支持的表：" + table);
             }
             if (!tableNames.add(table)) {
@@ -118,7 +135,7 @@ final class BackupRestoreValidator {
         }
     }
 
-    private int validateSchemaVersion(Object value) {
+    private int validateDesktopSchemaVersion(Object value) {
         if (value == null) {
             return BackupSchema.LEGACY_SCHEMA_VERSION;
         }
@@ -179,7 +196,47 @@ final class BackupRestoreValidator {
         if ("users".equals(table)) {
             validateAssessments(row, rowNumber, schemaVersion);
         }
+        if (web && table.equals("app_settings") && row.get("setting_key") instanceof String key
+                && key.startsWith("web.")) {
+            validateWebSetting(key, String.valueOf(row.get("setting_value")), schemaVersion);
+        }
         row.forEach((column, value) -> valueConverter.convert(table, rowNumber, column, value));
+    }
+
+    private void validateWebSetting(String key, String raw, int version) {
+        try {
+            if (version != BackupSchema.WEB_SCHEMA_VERSION) throw new IllegalArgumentException();
+            if (key.equals("web.device.limit")) {
+                if (Integer.parseInt(raw) < 1) throw new IllegalArgumentException();
+                return;
+            }
+            var node = objectMapper.readTree(raw);
+            java.util.UUID.fromString(node.get("revision").asString());
+            var value = node.get("value");
+            if (value == null || !value.isObject()) throw new IllegalArgumentException();
+            if (key.startsWith(com.ca.attendance.export.ReportTemplates.PREFIX)) {
+                com.ca.attendance.export.ReportTemplates.validateRestore(key,
+                        objectMapper.treeToValue(value, com.ca.attendance.export.ReportTemplates.Library.class));
+                return;
+            }
+            if (key.startsWith(com.ca.attendance.repair.RepairIntake.PREFIX)) {
+                String id = key.substring(com.ca.attendance.repair.RepairIntake.PREFIX.length());
+                if (Long.parseLong(id) <= 0) throw new IllegalArgumentException();
+                objectMapper.treeToValue(value, com.ca.attendance.repair.RepairIntake.class);
+                return;
+            }
+            switch (key) {
+                case WebSecurityPolicy.KEY -> objectMapper.treeToValue(value, WebSecurityPolicy.Rules.class);
+                case WebMaintenance.KEY -> objectMapper.treeToValue(value, WebMaintenance.Policy.class);
+                case "web.brand" -> WebSettingsController.validated(
+                        objectMapper.treeToValue(value, WebSettingsController.Branding.class));
+                case "web.calendar" -> AcademicCalendar.validated(
+                        objectMapper.treeToValue(value, AcademicCalendar.Terms.class));
+                default -> throw new IllegalArgumentException();
+            }
+        } catch (RuntimeException ex) {
+            throw ApiException.badRequest("备份中的 Web 配置不符合当前版本要求");
+        }
     }
 
     private void validateAssessments(Map<String, Object> row, int rowNumber, int schemaVersion) {

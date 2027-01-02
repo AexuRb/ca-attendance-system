@@ -40,7 +40,7 @@ final class BackupFileStore {
             Path directory = directory();
             Files.createDirectories(directory);
             Path target = newBackupPath(directory);
-            Path temporary = target.resolveSibling(target.getFileName() + ".tmp");
+            Path temporary = Files.createTempFile(directory, ".creating-", ".tmp");
             return new PendingBackup(temporary, target);
         } catch (IOException ex) {
             throw ApiException.badRequest("生成备份失败");
@@ -48,11 +48,19 @@ final class BackupFileStore {
     }
 
     void publish(PendingBackup pending) throws IOException {
+        moveIntoPlace(pending);
+        prune(pending);
+    }
+
+    void moveIntoPlace(PendingBackup pending) throws IOException {
         try {
             Files.move(pending.temporary(), pending.target(), StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {
             Files.move(pending.temporary(), pending.target());
         }
+    }
+
+    void prune(PendingBackup pending) {
         try {
             enforceRetention(pending.target());
         } catch (RuntimeException ex) {
@@ -79,7 +87,7 @@ final class BackupFileStore {
             }
             try (var stream = Files.list(directory)) {
                 return stream
-                        .filter(Files::isRegularFile)
+                        .filter(path -> Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS))
                         .filter(path -> path.getFileName().toString().matches(FILENAME_PATTERN))
                         .sorted(Comparator.comparing(this::lastModified).reversed())
                         .map(this::describeIfPresent)
@@ -97,6 +105,23 @@ final class BackupFileStore {
             return new StoredFile(file.getFileName().toString(), Files.size(file), file);
         } catch (IOException ex) {
             throw ApiException.notFound("备份文件不存在");
+        }
+    }
+
+    void deleteWithAudit(String filename, Runnable audit) {
+        Path file = resolve(filename);
+        Path staged = file.resolveSibling(".deleting-" + java.util.UUID.randomUUID());
+        try {
+            Files.move(file, staged, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                audit.run();
+            } catch (RuntimeException | Error ex) {
+                Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE);
+                throw ex;
+            }
+            Files.delete(staged);
+        } catch (IOException ex) {
+            throw ApiException.badRequest("备份文件操作失败，请检查磁盘及暂存文件");
         }
     }
 
@@ -193,7 +218,7 @@ final class BackupFileStore {
         if (!file.startsWith(directory)) {
             throw ApiException.badRequest("备份文件名不正确");
         }
-        if (!Files.exists(file)) {
+        if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             throw ApiException.notFound("备份文件不存在");
         }
         return file;
@@ -202,7 +227,7 @@ final class BackupFileStore {
     private Path newBackupPath(Path directory) {
         for (int attempt = 0; attempt < 10; attempt++) {
             Path target = directory.resolve("backup_" + LocalDateTime.now().format(FILENAME_TIME) + ".zip");
-            if (!Files.exists(target)) {
+            if (!Files.exists(target, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 return target;
             }
             try {

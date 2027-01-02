@@ -1,0 +1,148 @@
+/* Web 4.0 only. The seven palettes own color, type and relative corner size. */
+:where(.web-shell, .gate, .field-station, dialog.work) {
+  --web-font: var(
+    --theme-body-font,
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    system-ui,
+    sans-serif
+  );
+  --title-font: var(--theme-title-font, var(--web-font));
+  --mw-accent: var(--theme-accent);
+  --mw-ink: var(--theme-ink);
+  --mw-line: var(--theme-line);
+  --web-card: var(--theme-radius, 22px);
+  --web-panel: calc(var(--web-card) + 4px);
+  --web-inner: clamp(8px, calc(var(--web-card) - 6px), 15px);
+  --ui-radius-control: clamp(7px, calc(var(--web-card) - 8px), 12px);
+  --web-hairline: color-mix(in srgb, var(--theme-ink) 7%, transparent);
+  --web-group: color-mix(in srgb, var(--theme-tint) 42%, white);
+  --web-canvas:
+    radial-gradient(ellipse at 0 4%, color-mix(in srgb, var(--theme-glow), var(--theme-accent) 9%), transparent 56%),
+    radial-gradient(ellipse at 93% 90%, var(--theme-corner), transparent 55%), var(--theme-canvas);
+  --shadow: var(
+    --theme-surface-shadow,
+    0 1px 3px #16263b06,
+    0 8px 26px #20324c09,
+    inset 0 0 0 1px var(--web-hairline)
+  );
+  --web-lift: 0 2px 5px #1427400a, 0 14px 38px #172e5214, inset 0 0 0 1px #ffffffcf;
+  --web-pop: 0 4px 14px #14274012, 0 22px 68px #172e5229, inset 0 0 0 1px #ffffffde;
+  --web-glass: var(--theme-workspace);
+  --web-frost: none;
+  --web-ease: cubic-bezier(0.2, 0.78, 0.24, 1);
+  --ui-duration-control: 150ms;
+  --web-focus: 0 0 0 4px color-mix(in srgb, var(--theme-accent) 15%, transparent);
+  --web-selected: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--theme-accent) 91%, white),
+    var(--theme-accent) 60%,
+    var(--theme-hover)
+  );
+  --web-selected-shadow: inset 0 1px 0 #ffffff40, 0 2px 6px color-mix(in srgb, var(--theme-accent) 20%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :where(.web-shell, .gate, .field-station, dialog.work) {
+    --web-glass:
+      linear-gradient(145deg, #ffffffc9, #ffffff8c), color-mix(in srgb, var(--theme-tint) 35%, transparent);
+    --web-frost: saturate(155%) blur(24px);
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :where(.web-shell, .gate, .field-station, dialog.work) {
+    --web-glass: var(--theme-workspace);
+    --web-frost: none;
+  }
+}
+
+/* Detach the controls visually from the canvas without blurring data rows. */
+:is(.web-shell, .gate, .field-station, dialog.work)
+  [data-button-kind="action"]:not(.danger, .destructive, [data-button-tone="danger"]) {
+  --ui-button-image: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--ui-button-fill), white 8%),
+    var(--ui-button-fill) 68%
+  );
+  --ui-button-shadow: inset 0 1px 0 #fff3, 0 2px 5px color-mix(in srgb, var(--ui-button-accent) 16%, transparent);
+}
+:where(.gate, .web-shell, dialog.work) button[data-button-kind="entry"]:not(.danger, [data-button-tone="danger"]) {
+  --ui-button-border: var(--theme-line);
+  --ui-button-shadow: 0 1px 2px #10294c0a;
+}
+:where(.web-shell, .gate, .field-station, dialog.work) button:enabled {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+/* Paint in the same layer as shared/ui/buttons.css so local motion preferences also cover pressed states. */
+@layer ui-buttons {
+  html[data-preview-motion="off"] [data-button-kind],
+  html[data-preview-motion="off"] button[data-button-kind]:enabled:active {
+    transition: none !important;
+    transform: none !important;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html:not([data-preview-motion="off"])
+      :is(.web-shell, .gate, dialog.work, .field-station)
+      :is(button[data-button-kind], .primary, .nav-item, .personal-tabs button, .segment button) {
+      transition:
+        scale 110ms var(--web-ease),
+        background-color 150ms,
+        color 150ms,
+        border-color 150ms,
+        box-shadow 180ms !important;
+    }
+    html:not([data-preview-motion="off"])
+      :is(.web-shell, .gate, dialog.work, .field-station)
+      :is(button[data-button-kind], .primary, .nav-item, .personal-tabs button, .segment button):enabled:active {
+      transform: none !important;
+      scale: 0.975;
+    }
+  }
+}
+@media (max-width: 680px) {
+  :where(.web-shell, .gate, dialog.work) {
+    --ui-button-min-height: 44px;
+  }
+}
+:is(.work, .web-settings, .device-page)
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea):not([hidden]) {
+  border-radius: var(--ui-radius-control);
+  background-color: var(--theme-workspace);
+  border-color: color-mix(in srgb, var(--theme-line) 60%, white);
+  transition:
+    border-color 150ms,
+    box-shadow 150ms,
+    background-color 150ms;
+}
+:is(.work, .web-settings, .device-page)
+  :is(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"]), select, textarea):not(
+    [hidden]
+  ):focus {
+  background-color: white;
+  border-color: var(--theme-accent);
+  box-shadow: var(--web-focus);
+  outline: 2px solid transparent;
+}
+:is(.web-shell, .gate, .field-station) dialog:not(.sidebar),
+dialog.work.layer {
+  box-shadow: var(--web-pop);
+  background: linear-gradient(var(--theme-workspace), white 106px);
+  color: var(--theme-ink);
+}
+:is(.web-shell, .gate, .field-station) dialog::backdrop,
+dialog.work.layer::backdrop {
+  background: rgb(15 25 40 / 28%);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  :is(.web-shell, .gate, .field-station) dialog::backdrop,
+  dialog.work.layer::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

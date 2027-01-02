@@ -1,0 +1,57 @@
+.web-shell .view {
+  --ui-radius-control: 99px;
+  --ui-button-fill: var(--theme-workspace);
+  --ui-button-border: #ffffffd9;
+  --ui-button-shadow: var(--shadow);
+}
+.view {
+  display: flex;
+  align-items: center;
+  position: relative;
+  gap: 10px;
+  padding: 0 15px;
+}
+.view svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.8;
+}
+.view svg:last-of-type {
+  width: 15px;
+}
+.view select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+}
+.view:focus-within {
+  outline: 2px solid var(--theme-accent);
+  outline-offset: 2px;
+}
+@media (max-width: 680px) {
+  .view {
+    gap: 6px;
+    padding: 0 10px;
+  }
+}
+@media (max-width: 400px) {
+  .view svg:first-child {
+    display: none;
+  }
+}
+@media (min-width: 861px) {
+  .account-links .mobile-station { display: none; }
+}
+
+@media (max-width: 860px) {
+  .account-links .mobile-station {
+    margin: 4px 16px;
+    min-height: 44px;
+    color: var(--theme-accent);
+    border-radius: var(--ui-radius-control);
+    background: var(--web-group);
+    border: 1px solid color-mix(in srgb, var(--theme-accent) 32%, transparent);
+  }
+}

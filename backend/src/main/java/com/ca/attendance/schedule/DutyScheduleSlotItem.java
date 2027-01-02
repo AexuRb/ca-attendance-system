@@ -21,7 +21,7 @@ public record DutyScheduleSlotItem(
         String updatedByName,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
-) {
+) implements com.ca.attendance.common.WebRevisions.Row {
     public record AssigneeItem(
             long id,
             Long userId,

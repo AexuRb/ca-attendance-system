@@ -19,5 +19,5 @@ public record UserSummary(
         LocalDateTime updatedAt,
         AssessmentStatus disassemblyAssessment,
         AssessmentStatus osReinstallAssessment
-) {
+) implements com.ca.attendance.common.WebRevisions.Row {
 }

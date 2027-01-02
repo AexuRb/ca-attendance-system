@@ -19,6 +19,25 @@ class BackupFileStoreTest {
     Path tempDirectory;
 
     @Test
+    void failedDeletionAuditRestoresOriginalFileForRetry() throws Exception {
+        var paths = new StoragePaths(tempDirectory.toString());
+        var store = new BackupFileStore(paths);
+        String filename = "backup_20260810_120000_001.zip";
+        Path original = Files.createDirectories(paths.backupDirectory()).resolve(filename);
+        Files.writeString(original, "unchanged");
+
+        assertThrows(IllegalStateException.class, () -> store.deleteWithAudit(filename, () -> {
+            assertTrue(Files.notExists(original));
+            throw new IllegalStateException("audit failed");
+        }));
+        assertEquals("unchanged", Files.readString(original));
+        store.deleteWithAudit(filename, () -> assertTrue(Files.notExists(original)));
+        try (var files = Files.list(original.getParent())) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    @Test
     void listsOnlyBackupsCreatedWithTheRecognizedFilename() throws Exception {
         StoragePaths storagePaths = new StoragePaths(tempDirectory.toString());
         Path backupDirectory = storagePaths.backupDirectory();

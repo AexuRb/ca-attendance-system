@@ -70,8 +70,8 @@ public class DutyScheduleController {
     }
 
     @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public DutyScheduleImportService.ImportResult importSchedules(@RequestParam("file") MultipartFile file) {
-        return scheduleImports.importSchedules(file);
+    public DutyScheduleImportService.ImportResult importSchedules(@RequestParam("file") MultipartFile file, @RequestParam(required=false) String previewToken) {
+        return scheduleImports.importSchedules(file,previewToken);
     }
 }
 

@@ -19,6 +19,13 @@ import java.util.List;
 
 @Service
 public class MemberImportTemplateService {
+    private String initialRule = "学号后六位";
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void useWebPasswords(WebInitialPassword policy) {
+        initialRule = "姓名拼音首字母小写加学号后六位";
+    }
+
     public ExportDocument generate() {
         return generate(LocalDate.now().getYear());
     }
@@ -99,7 +106,7 @@ public class MemberImportTemplateService {
                                 new Item("QQ", "可选", "5至20位纯数字，首位不能为0；按文本填写，避免长号码精度丢失。已有账号留空保留原值。")
                         )),
                         new Section("二、导入后会发生什么", List.of(
-                                new Item("新学号", "新增普通成员", "创建为启用的普通成员，初始密码为学号后六位，首次登录必须修改。"),
+                                new Item("新学号", "新增普通成员", "创建为启用的普通成员，初始密码为" + initialRule + "，首次登录必须修改。"),
                                 new Item("已有学号", "更新基础资料", "按学号更新姓名及已填写的可选资料，不改变角色、账号状态和密码。"),
                                 new Item("可选项留空", "已有资料保留", "已有账号的手机号、学院、年级和QQ留空不会清除原资料；新账号留空则不填写。"),
                                 new Item("会长导入管理员行", "跳过并提示", "管理员所在行不作修改，其余行完整校验后整批写入。"),

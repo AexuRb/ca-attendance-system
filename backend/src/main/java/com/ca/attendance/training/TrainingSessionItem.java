@@ -21,5 +21,5 @@ public record TrainingSessionItem(
         String updatedByName,
         LocalDateTime createdAt,
         LocalDateTime updatedAt
-) {
+) implements com.ca.attendance.common.WebRevisions.Row {
 }

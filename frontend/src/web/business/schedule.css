@@ -1,0 +1,324 @@
+/* The legacy board owns selection and editing. These surfaces belong to the Web workspace. */
+.schedule-page {
+  --wash: color-mix(in srgb, var(--theme-accent) 6%, white);
+  --line: color-mix(in srgb, var(--theme-ink) 10%, transparent);
+  --mark: color-mix(in srgb, var(--theme-accent) 72%, white);
+}
+.schedule-page .schedule-board {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  padding-block: 18px 12px;
+}
+.roster-swipe { display: none; }
+.schedule-board :deep(.schedule-focus-board) { display: contents; }
+.roster-date, .roster-axis, .event small, .event-person, .roster-people h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.schedule-board :deep(.schedule-view-switch) {
+  justify-self: center;
+  width: min(100%, 310px);
+  margin-bottom: 18px;
+  display: flex;
+  padding: 4px;
+  background: color-mix(in srgb, var(--theme-ink) 6%, white);
+  border-radius: var(--web-inner);
+  gap: 4px;
+}
+.schedule-board :deep(.schedule-view-switch button) {
+  flex: 1;
+  min-height: 36px;
+  border-radius: calc(var(--web-inner) - 4px);
+  color: var(--theme-muted);
+}
+.schedule-board :deep(.schedule-view-switch button.active) {
+  color: var(--theme-ink);
+  font-weight: 600;
+  background: white;
+  box-shadow: 0 1px 4px #1428401a, inset 0 0 0 1px var(--web-hairline);
+}
+.schedule-board :deep(.schedule-view-switch button:hover) { color: var(--theme-accent); }
+.schedule-board :deep(.schedule-week-scroll),
+.schedule-board :deep(.schedule-focus-days),
+.schedule-board .blank {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.schedule-board :deep(.schedule-view-switch ~ .schedule-week-scroll),
+.schedule-board :deep(.schedule-focus-days) { border-top: 1px solid var(--line); }
+
+/* Week calendar. Keep the time axis and weekday headings visible while scrolling. */
+.schedule-board :deep(.schedule-week-scroll) {
+  scrollbar-width: thin;
+  scroll-padding: 88px 0 0 90px;
+  --admin-surface: white;
+}
+.schedule-board :deep(.schedule-week-matrix) {
+  white-space: normal;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+  min-width: calc(88px + 142px * var(--day-count));
+  font-size: 14px;
+}
+.schedule-board :deep(.schedule-week-matrix :is(th, td)) {
+  border: none;
+  border-radius: 0;
+  padding: 10px 7px 12px;
+  text-align: center;
+  background: white;
+}
+.schedule-board :deep(.schedule-week-matrix th:first-child) { width: 88px; min-width: 88px; }
+.schedule-board :deep(.schedule-week-matrix thead th) {
+  z-index: 2;
+  padding-block: 10px;
+  vertical-align: middle;
+  box-shadow: inset 0 -1px var(--line);
+}
+.schedule-board :deep(.schedule-week-matrix thead th:first-child) { z-index: 3; }
+.schedule-board :deep(.schedule-week-matrix tr + tr > *) { border-top: 1px solid var(--line); }
+/* One shift fills the time block even when other days have more assignees. */
+.schedule-board :deep(.schedule-week-matrix tbody td) { height: 1px; border-left: 1px solid var(--web-hairline); }
+.schedule-board :deep(.schedule-week-slot:only-child),
+.schedule-board :deep(.schedule-week-slot:only-child) .event { height: 100%; }
+.schedule-board :deep(.schedule-week-matrix td:has(button.text)) { vertical-align: middle; }
+.roster-date, .roster-axis { justify-content: center; font-weight: 500; white-space: nowrap; }
+.roster-axis { font-size: 13px; }
+.roster-axis svg { width: 16px; }
+.roster-date { flex-direction: column; gap: 1px; color: var(--theme-muted); font-size: 13px; }
+.roster-date b {
+  display: grid; place-items: center;
+  color: var(--theme-ink); min-width: 54px; height: 32px; padding-inline: 7px;
+  font-size: 18px; font-weight: 550; font-variant-numeric: tabular-nums;
+  border-radius: 18px;
+}
+.roster-date[aria-current] { color: var(--theme-accent); }
+.roster-date[aria-current] b { background: var(--web-selected); color: white; }
+.roster-period {
+  display: grid; justify-items: center; gap: 8px;
+  color: var(--theme-muted);
+  padding-top: 12px;
+  font-size: 14px;
+  font-weight: 450;
+}
+.roster-period strong { font-size: 17px; color: var(--theme-ink); }
+.roster-period span::before { content: ""; display: block; width: 1px; height: 26px; margin: 0 auto 7px; background: var(--theme-line); }
+.schedule-board :deep(.schedule-week-slot) {
+  display: block; padding: 0; margin: 0; width: 100%;
+  border: none; background: none; text-align: left;
+  border-radius: var(--web-inner);
+  color: inherit;
+}
+.schedule-board :deep(.schedule-week-slot + .schedule-week-slot) { margin-top: 8px; }
+.schedule-board :deep(div.schedule-week-slot) { cursor: default; }
+.event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  padding: 16px 14px;
+  border-radius: var(--web-inner);
+  overflow-wrap: anywhere;
+  background: var(--wash);
+  transition: background 160ms, box-shadow 160ms;
+}
+.event-person { font-weight: 500; overflow-wrap: anywhere; }
+.event small { gap: 5px; line-height: 1.4; }
+.event small svg { width: 14px; height: 14px; }
+.event.hidden { background: var(--theme-workspace); color: var(--theme-muted); }
+.event-person > span, .roster-editor :deep(.member-picker-avatar) {
+  display: grid; place-items: center;
+  width: 32px; height: 32px;
+  flex: none;
+  border-radius: 50%;
+  font-size: 13px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--theme-accent) 14%, white);
+  color: var(--theme-hover);
+}
+button:hover .event, button:focus-visible .event {
+  background: var(--theme-tint);
+  box-shadow: inset 0 0 0 1px var(--mark);
+}
+.schedule-board :deep(.schedule-week-matrix td > button.text) {
+  width: 100%; min-height: 76px; color: var(--theme-muted); border: 1px dashed var(--theme-line);
+}
+.schedule-board :deep(.schedule-week-matrix td > button.text:hover) { background: var(--wash); color: var(--theme-accent); }
+
+/* Daily view */
+.schedule-board :deep(.schedule-focus-days) {
+  display: flex;
+  gap: 8px;
+  padding: 16px 2px 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.schedule-board :deep(.schedule-focus-day) {
+  isolation: isolate;
+  flex: 1 0 116px;
+  min-height: 62px;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-radius: var(--web-inner);
+  background: var(--web-group);
+  text-align: left;
+}
+.schedule-board :deep(.schedule-focus-day strong) { font-size: 16px; }
+.schedule-board :deep(.schedule-focus-day small) { display: none; }
+.schedule-board :deep(.schedule-focus-day b) { font-size: 22px; font-weight: 550; }
+.schedule-board :deep(.schedule-focus-day b span) { margin-left: 4px; font-size: 12px; }
+.schedule-board :deep(.schedule-focus-day:hover) { background: var(--theme-tint); }
+.schedule-board :deep(.schedule-focus-day.active) { color: white; box-shadow: var(--web-selected-shadow); }
+.schedule-board :deep(.schedule-focus-days .schedule-focus-day [data-horizontal-mark]) {
+  background: var(--web-selected);
+  box-shadow: none;
+}
+.schedule-board :deep(.schedule-focus-day.active:focus-visible) { outline-color: white; outline-offset: -4px; }
+.schedule-board :deep(.schedule-focus-scroll-hint) { display: none; }
+.schedule-board :deep(.schedule-focus-workspace) { min-width: 0; }
+.day-period { padding-block: 14px 8px; }
+.day-period > header, .schedule-slot-card {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px;
+}
+.day-period > header { flex-wrap: wrap; margin-bottom: 8px; }
+.day-period h2, .day-people, .hidden-label, .schedule-card-actions {
+  display: flex; align-items: center; gap: 8px;
+}
+.day-period h2 { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.day-period h2 svg { color: var(--theme-muted); width: 18px; }
+.day-period .period-add {
+  color: var(--theme-accent); background: var(--theme-tint);
+  font-weight: 550; min-height: 42px; padding-inline: 14px;
+  border-radius: 999px; gap: 4px;
+}
+.day-period .period-add:hover { color: white; background: var(--theme-accent); }
+.day-list {
+  padding-inline: 18px;
+  background: var(--web-group);
+  border-radius: var(--web-inner);
+}
+.closed-day, .empty-period { color: var(--theme-muted); padding-block: 18px; }
+.schedule-slot-card { padding-block: 18px; }
+.schedule-slot-card + .schedule-slot-card { border-top: 1px solid var(--line); }
+.day-details { min-width: 0; }
+.day-people { flex-wrap: wrap; gap: 12px 26px; }
+.day-people .event-person { font-size: 16px; }
+.day-people .event-person > span { width: 36px; height: 36px; }
+.hidden-label { gap: 4px; }
+.hidden-label svg { width: 15px; }
+.schedule-slot-meta { margin-top: 10px; color: var(--theme-muted); overflow-wrap: anywhere; }
+.schedule-card-actions { flex: none; gap: 6px; }
+.schedule-card-actions .icon-btn { color: var(--theme-accent); border-radius: 50%; }
+.schedule-card-actions .icon-btn:last-child { color: var(--ui-danger); }
+.schedule-card-actions .icon-btn:hover { background: white; }
+
+/* Editor */
+.schedule-page .roster-editor { gap: 20px; }
+.roster-editor .roster-people { gap: 10px; border-top: 1px solid var(--line); padding-top: 18px; }
+.roster-people h3 svg { color: var(--theme-accent); }
+.roster-editor :deep(.member-picker) {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px;
+}
+.roster-editor :deep(:is(.member-picker-meta, .member-picker-pagination, .member-picker-pagination > div, .member-picker-tags)) {
+  display: flex; align-items: center; gap: 8px;
+}
+.roster-editor :deep(:is(.member-picker-meta, .member-picker-pagination)) {
+  justify-content: space-between; color: var(--theme-muted); font-size: 13px;
+}
+.roster-editor :deep(.member-picker-tags) { flex-wrap: wrap; }
+.roster-editor :deep(.schedule-assignee-selected__label) { display: none; }
+.roster-editor :deep(.member-picker-tag) {
+  background: var(--theme-tint); padding: 6px 10px; color: var(--theme-hover); flex-wrap: wrap;
+}
+.roster-editor :deep(.member-picker-tag svg) { width: 14px; }
+.roster-editor :deep(.member-picker-search) { display: flex; align-items: center; position: relative; }
+.roster-editor :deep(.member-picker-search > svg) { position: absolute; left: 12px; color: var(--theme-muted); }
+.roster-editor :deep(.member-picker-search input) { padding-inline: 40px; }
+.roster-editor :deep(.member-picker-search button) { position: absolute; right: 4px; }
+.roster-editor :deep(.member-picker-options) {
+  max-height: clamp(165px, 32dvh, 340px); overflow-y: auto;
+  scrollbar-width: thin; border: 1px solid var(--line); border-radius: var(--web-inner);
+}
+.roster-editor :deep(.member-picker-options button[role=option]) {
+  width: 100%; text-align: left; justify-content: start; padding: 9px 12px; gap: 10px;
+  border-radius: 0; min-height: 54px;
+}
+.roster-editor :deep(.member-picker-options button[role=option] + button) { border-top: 1px solid var(--web-hairline); }
+.roster-editor :deep(.member-picker-options button:is(:hover, .selected)) { background: var(--wash); }
+.roster-editor :deep(.member-picker-options button:focus-visible) { outline-offset: -2px; }
+.roster-editor :deep(.member-picker-mark) {
+  display: grid; place-items: center; flex: none;
+  margin-left: auto; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--theme-line);
+}
+.roster-editor :deep(.selected .member-picker-mark) { color: white; background: var(--theme-accent); border: none; }
+.roster-editor :deep(.member-picker-mark svg) { width: 14px; }
+.roster-editor :deep(.member-picker-identity) { min-width: 0; overflow-wrap: anywhere; }
+.roster-editor :deep(.member-picker-identity small) { display: block; line-height: 1.4; }
+.roster-editor :deep(.member-picker-state) { display: grid; justify-items: center; gap: 8px; padding: 16px; }
+.roster-editor .roster-visibility {
+  justify-content: space-between; padding: 12px 14px;
+  border-radius: var(--web-inner); background: var(--web-group);
+}
+.roster-visibility small { display: block; }
+.roster-visibility input[role=switch] {
+  appearance: none; flex: none; border: none; border-radius: 999px;
+  width: 46px; height: 28px; margin: 0; padding: 3px;
+  cursor: pointer; background: color-mix(in srgb, var(--theme-muted) 36%, white);
+}
+.roster-visibility input[role=switch]::after {
+  content: ""; display: block; width: 22px; height: 22px;
+  background: white; box-shadow: 0 1px 4px #20324c35; border-radius: 50%;
+  transition: transform 160ms var(--web-ease);
+}
+.roster-visibility input[role=switch]:checked { background: var(--theme-accent); }
+.roster-visibility input[role=switch]:checked::after { transform: translateX(18px); }
+.roster-editor footer {
+  position: sticky; bottom: calc(-1 * var(--pad)); z-index: 1;
+  padding: 14px var(--pad); margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  background: white; border-top: 1px solid var(--line);
+}
+.roster-editor footer button { min-width: 86px; }
+
+@container workspace (max-width: 930px) {
+  .schedule-board :deep(.schedule-focus-days) { gap: 5px; flex-wrap: wrap; }
+  .schedule-board :deep(.schedule-focus-day) {
+    flex: 1 0 44px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    padding: 6px 2px;
+    border-radius: 12px;
+  }
+  .schedule-board :deep(.schedule-focus-day strong) { font-size: 14px; }
+  .schedule-board :deep(.schedule-focus-day b) { font-size: 13px; font-weight: 450; }
+  .schedule-board :deep(.schedule-focus-day b span) { margin-left: 2px; }
+}
+@container workspace (max-width: 580px) {
+  .schedule-page .schedule-board { padding-top: 14px; }
+  .schedule-board :deep(.schedule-view-switch) { width: 100%; margin-bottom: 12px; }
+  .schedule-board :deep(.schedule-view-switch button) { min-height: 44px; }
+  .schedule-board :deep(.schedule-week-matrix) { min-width: calc(65px + 128px * var(--day-count)); }
+  .schedule-board :deep(.schedule-week-matrix th:first-child) { width: 65px; min-width: 65px; }
+  .schedule-board :deep(.schedule-week-matrix :is(th, td)) { padding: 10px 4px; }
+  .roster-period strong { font-size: 14px; }
+  .event { padding: 12px 8px; }
+  .event-person { gap: 6px; }
+  .day-list { padding-inline: 12px; }
+  .day-period h2 { font-size: 15px; }
+  .day-period h2 svg { display: none; }
+  .day-period .period-add { min-height: 44px; padding-inline: 10px; }
+  .schedule-slot-card { align-items: flex-start; padding-block: 12px; }
+  .day-people { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .day-people .event-person { font-size: 14px; min-height: 40px; }
+  .day-people .event-person > span { width: 30px; height: 30px; }
+  .schedule-card-actions { gap: 0; }
+  .schedule-board:has(.schedule-week-scroll) .roster-swipe {
+    display: flex; justify-content: center; align-items: center; gap: 6px;
+    grid-column: 1 / -1; font-size: 12px; margin-top: 4px;
+  }
+  .roster-swipe svg { width: 16px; }
+  .schedule-card-actions .icon-btn { width: 40px; height: 40px; }
+}

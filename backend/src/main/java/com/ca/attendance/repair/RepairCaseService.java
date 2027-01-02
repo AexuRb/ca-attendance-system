@@ -4,6 +4,7 @@ import com.ca.attendance.access.RolePermissionPolicy;
 import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.common.WebRevisions;
 import com.ca.attendance.common.ExportRowLimit;
 import com.ca.attendance.common.Role;
 import com.ca.attendance.log.OperationLogService;
@@ -29,6 +30,17 @@ import static com.ca.attendance.common.JdbcWriteChecks.requireOne;
 
 @Service
 public class RepairCaseService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebRevisions versions;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.settings.WebSettingsStore webSettings;
+
+    private void saveIntake(long id, RepairCaseRequest request) {
+        if (webSettings != null && request.intake() != null) {
+            webSettings.update(RepairIntake.PREFIX + id, request.intakeRevision(), request.intake(), RepairIntake.class, null);
+        }
+    }
+
     private static final DateTimeFormatter CASE_DAY = DateTimeFormatter.BASIC_ISO_DATE;
     private static final Set<String> STORED_AGREEMENT_TYPES = Set.of("PERSONAL_DEVICE", "PUBLIC_DEVICE");
 
@@ -82,6 +94,14 @@ public class RepairCaseService {
     public RepairCaseItem create(RepairCaseRequest request) {
         AuthUser current = AuthContext.current();
         requireManager(current);
+        if (versions == null) return insert(request, current);
+        var result = versions.createOnce("repair:" + current.id(), request, RepairCaseItem.class,
+                () -> insert(request, current));
+        if (findCase(result.id()).isEmpty()) throw ApiException.conflict("该维修事务已移除");
+        return result;
+    }
+
+    private RepairCaseItem insert(RepairCaseRequest request, AuthUser current) {
         RepairValues values = repairValues(request, null, current);
         String caseNo = nextCaseNo();
         Long id = jdbc.queryForObject("""
@@ -120,6 +140,7 @@ public class RepairCaseService {
                 current.id()
         );
         RepairCaseItem created = findCase(id == null ? 0 : id).orElseThrow();
+        saveIntake(created.id(), request);
         logs.log("CREATE_REPAIR_CASE", "repair_cases", created.id(), null, created, "新增维修事务");
         return created;
     }
@@ -129,6 +150,7 @@ public class RepairCaseService {
         AuthUser current = AuthContext.current();
         requireManager(current);
         RepairCaseItem before = findCase(id).orElseThrow(() -> ApiException.notFound("维修事务不存在"));
+        if (versions != null) versions.check(before);
         RepairValues values = repairValues(request, before, current);
         int updated = jdbc.update("""
                 UPDATE repair_cases
@@ -165,6 +187,7 @@ public class RepairCaseService {
         );
         requireOne(updated, "维修事务状态已经变化，请刷新后重试");
         RepairCaseItem after = findCase(id).orElseThrow();
+        saveIntake(id, request);
         logs.log("UPDATE_REPAIR_CASE", "repair_cases", id, before, after, "修改维修事务");
         return after;
     }
@@ -205,6 +228,7 @@ public class RepairCaseService {
         AuthUser current = AuthContext.current();
         requireRepairDeleter(current);
         RepairCaseItem before = findCase(id).orElseThrow(() -> ApiException.notFound("维修事务不存在"));
+        if (versions != null) versions.check(before);
         int updated = jdbc.update("""
                 UPDATE repair_cases
                 SET deleted_at = datetime('now', 'localtime'), deleted_by = ?,
@@ -222,6 +246,7 @@ public class RepairCaseService {
         AuthUser current = AuthContext.current();
         requireAdmin(current);
         RepairCaseItem before = findDeletedCase(id).orElseThrow(() -> ApiException.notFound("回收站中不存在该维修事务"));
+        if (versions != null) versions.check(before);
         int updated = jdbc.update("""
                 UPDATE repair_cases
                 SET deleted_at = NULL, deleted_by = NULL,
@@ -238,7 +263,9 @@ public class RepairCaseService {
     public PurgeResult purge(long id, String confirmedCaseNo) {
         AuthUser current = AuthContext.current();
         requireAdmin(current);
-        RepairCaseItem before = findDeletedCase(id).orElseThrow(() -> ApiException.notFound("回收站中不存在该维修事务"));
+        RepairCaseItem before = (versions == null ? findDeletedCase(id) : findCase(id).or(() -> findDeletedCase(id)))
+                .orElseThrow(() -> ApiException.notFound("维修事务不存在"));
+        if (versions != null) versions.check(before);
         if (confirmedCaseNo == null || !before.caseNo().equals(confirmedCaseNo.trim())) {
             throw ApiException.badRequest("维修编号不匹配，未执行永久删除");
         }
@@ -246,7 +273,8 @@ public class RepairCaseService {
         BackupService.BackupItem safetyBackup = backups.createSystemBackup(
                 "永久删除维修事务前自动备份：" + before.caseNo()
         );
-        int deleted = jdbc.update("DELETE FROM repair_cases WHERE id = ? AND deleted_at IS NOT NULL", id);
+        if (versions != null) jdbc.update("DELETE FROM app_settings WHERE setting_key=?", RepairIntake.PREFIX + id);
+        int deleted = jdbc.update("DELETE FROM repair_cases WHERE id = ?" + (versions == null ? " AND deleted_at IS NOT NULL" : ""), id);
         requireOne(deleted, "维修事务状态已经变化，请刷新后重试");
         PurgeResult result = new PurgeResult(before.caseNo(), safetyBackup);
         logs.log(
@@ -290,11 +318,11 @@ public class RepairCaseService {
                 parseAgreementType(valueOr(request.agreementType(), fallback == null ? "PERSONAL_DEVICE" : fallback.agreementType())),
                 required(valueOr(request.ownerName(), fallback == null ? null : fallback.ownerName()), "送修人姓名不能为空", 64),
                 trimToNull(valueOr(request.ownerPhone(), fallback == null ? null : fallback.ownerPhone()), 40),
-                null,
+                fallback == null ? null : fallback.ownerOrg(),
                 required(valueOr(request.deviceType(), fallback == null ? null : fallback.deviceType()), "设备类型不能为空", 80),
                 trimToNull(valueOr(request.deviceBrand(), fallback == null ? null : fallback.deviceBrand()), 80),
                 trimToNull(valueOr(request.deviceModel(), fallback == null ? null : fallback.deviceModel()), 120),
-                null,
+                fallback == null ? null : fallback.deviceSerial(),
                 trimToNull(valueOr(request.accessories(), fallback == null ? null : fallback.accessories()), 500),
                 required(valueOr(request.faultDescription(), fallback == null ? null : fallback.faultDescription()), "故障描述不能为空", 1000),
                 trimToNull(valueOr(request.serviceDescription(), fallback == null ? null : fallback.serviceDescription()), 1000),
@@ -463,8 +491,20 @@ public class RepairCaseService {
             LocalDateTime completedAt,
             Long handlerUserId,
             String handlerName,
-            String remark
+            String remark,
+            RepairIntake intake,
+            String intakeRevision
     ) {
+        public RepairCaseRequest(String agreementType, String ownerName, String ownerPhone, String ownerOrg,
+                String deviceType, String deviceBrand, String deviceModel, String deviceSerial, String accessories,
+                String faultDescription, String serviceDescription, Boolean dataBackupConfirmed, Boolean riskAcknowledged,
+                Boolean privacyAcknowledged, String status, LocalDateTime receivedAt, LocalDateTime completedAt,
+                Long handlerUserId, String handlerName, String remark) {
+            this(agreementType,ownerName,ownerPhone,ownerOrg,deviceType,deviceBrand,deviceModel,deviceSerial,
+                accessories,faultDescription,serviceDescription,dataBackupConfirmed,riskAcknowledged,privacyAcknowledged,
+                status,receivedAt,completedAt,handlerUserId,handlerName,remark,null,null);
+        }
+
         public RepairCaseRequest(
                 String agreementType,
                 String ownerName,

@@ -11,17 +11,24 @@ import java.sql.SQLException;
 import java.sql.Statement;
 
 public class DatabaseMigrator {
-    private static final int CURRENT_VERSION = 12;
+    private static final int DESKTOP_VERSION = 12;
+    public static final int WEB_VERSION = 14;
+    private final boolean web;
     private final DataSource dataSource;
 
     public DatabaseMigrator(DataSource dataSource) {
+        this(dataSource, false);
+    }
+
+    public DatabaseMigrator(DataSource dataSource, boolean web) {
+        this.web = web;
         this.dataSource = dataSource;
     }
 
     public void run(String... args) throws SQLException {
         try (Connection connection = dataSource.getConnection()) {
             int version = userVersion(connection);
-            if (version > CURRENT_VERSION) {
+            if (version > DESKTOP_VERSION && !(web && version == WEB_VERSION)) {
                 throw new IllegalStateException("数据库版本高于当前程序支持版本，请使用更新版本的应用");
             }
             if (version < 1) {
@@ -69,6 +76,9 @@ public class DatabaseMigrator {
             }
             if (version < 12) {
                 migrate(connection, "db/sqlite/V12__member_assessments.sql", 12, ";;");
+            }
+            if (web && version < WEB_VERSION) {
+                migrate(connection, "db/sqlite/V14__web.sql", WEB_VERSION, ";;");
             }
             verifyIntegrity(connection);
         }
@@ -132,6 +142,7 @@ public class DatabaseMigrator {
             try (Statement statement = connection.createStatement()) {
                 statement.execute("PRAGMA user_version = " + version);
             }
+            if (version == WEB_VERSION) verifyIntegrity(connection);
             connection.commit();
         } catch (RuntimeException | SQLException ex) {
             connection.rollback();

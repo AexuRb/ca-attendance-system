@@ -7,6 +7,13 @@ local_config.bat
 # Database backups and exported data
 data/
 backups/
+/backup_*.zip
+/web-updates/
+/docs/维修协议书*.pdf
+/output/pdf/
+*.pem
+*.p12
+*.key
 exports/
 logs/
 materials/

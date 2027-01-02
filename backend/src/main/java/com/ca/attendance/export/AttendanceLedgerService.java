@@ -9,6 +9,7 @@ import com.ca.attendance.settings.DutyWeekdayService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import tools.jackson.databind.ObjectMapper;
 import java.math.*;
 import java.security.MessageDigest;
@@ -18,6 +19,8 @@ import java.util.*;
 
 @Service
 public class AttendanceLedgerService {
+    @org.springframework.beans.factory.annotation.Autowired
+    private TransactionOperations transactions = TransactionOperations.withoutTransaction();
     private final JdbcTemplate jdbc;
     private final DutyWeekdayService weekdays;
     private final OperationLogService logs;
@@ -30,9 +33,8 @@ public class AttendanceLedgerService {
         var model=prepare(request);
         return new Preview(model.document(),model.revision(),model.document().rows().stream().limit(50).toList());
     }
-    @Transactional
     public ExportFile export(Request request) {
-        var prepared=prepare(request);
+        var prepared=transactions.execute(status -> prepare(request));
         if(request.revision()==null||!request.revision().equals(prepared.revision()))throw ApiException.conflict("数据或值班日设置已变化，请重新生成预览");
         var doc=prepared.document();
         byte[] bytes=AttendanceLedgerWorkbook.write(doc);
@@ -41,7 +43,7 @@ public class AttendanceLedgerService {
                 Map.of("from",doc.from(),"to",doc.to(),"weekdays",doc.weekdays()),doc.totalRows(),name);
         return new ExportFile(name,bytes);
     }
-    private Prepared prepare(Request request) {
+    Prepared prepare(Request request) {
         RolePermissionPolicy.require(AuthContext.current().role(),RolePermissionPolicy.Permission.CUSTOM_EXPORT,"当前账号无权导出值班记录");
         if(request==null||!Set.of("weekly","monthly","semester").contains(Objects.toString(request.period(),"")))throw ApiException.badRequest("请选择周、月或学期");
         LocalDate from,to;
@@ -118,5 +120,5 @@ public class AttendanceLedgerService {
         Preview(Document d,String revision,List<MemberRow> rows){this(d.period(),d.from(),d.to(),d.weekdays(),d.columns(),d.groups(),d.totalRows(),d.sourceRows(),revision,rows);}
     }
     public record ExportFile(String filename,byte[] bytes){}
-    private record Prepared(Document document,String revision){}
+    record Prepared(Document document,String revision){}
 }

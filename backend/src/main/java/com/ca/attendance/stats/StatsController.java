@@ -1,5 +1,8 @@
 package com.ca.attendance.stats;
 
+import com.ca.attendance.settings.ReportingPeriod;
+import com.ca.attendance.settings.AcademicCalendar;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -15,6 +18,9 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api/stats")
 public class StatsController {
+    @Autowired(required = false)
+    private AcademicCalendar calendar;
+
     private final StatsService stats;
 
     public StatsController(StatsService stats) {
@@ -23,27 +29,27 @@ public class StatsController {
 
     @GetMapping("/summary")
     public List<StatsService.SummaryItem> summary(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        return stats.summary(from, to);
+        var dates = period.resolve(calendar, true);
+        return stats.summary(dates.from(), dates.to());
     }
 
     @GetMapping("/weekly-detail")
     public Map<String, Object> weeklyDetail(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        return stats.weeklyDetail(from, to);
+        var dates = period.resolve(calendar, true);
+        return stats.weeklyDetail(dates.from(), dates.to());
     }
 
     @GetMapping("/member-detail")
     public Map<String, Object> memberDetail(
             @RequestParam long userId,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        return stats.memberDetail(userId, from, to);
+        var dates = period.resolve(calendar, true);
+        return stats.memberDetail(userId, dates.from(), dates.to());
     }
 
     @GetMapping("/dashboard")
@@ -55,10 +61,10 @@ public class StatsController {
 
     @GetMapping("/export")
     public ResponseEntity<byte[]> export(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        StatsService.ExportFile file = stats.export(from, to);
+        var dates = period.resolve(calendar, true);
+        StatsService.ExportFile file = stats.export(dates.from(), dates.to());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
                         .filename(file.filename(), StandardCharsets.UTF_8)

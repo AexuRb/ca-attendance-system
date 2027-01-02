@@ -1,0 +1,189 @@
+.web-settings > .web-card.about-page {
+  width: min(100%, 880px);
+  justify-self: center;
+  padding: 0 0 26px;
+  overflow-wrap: anywhere;
+  --about-inset: clamp(20px, 7cqi, 76px);
+}
+.web-settings .about-banner {
+  display: grid;
+  justify-items: center;
+  gap: 7px;
+  padding: 32px var(--card-pad) 30px;
+  text-align: center;
+  border-radius: var(--web-card) var(--web-card) 0 0;
+  background: radial-gradient(ellipse 60% 100% at 50% 16%, var(--theme-tint), transparent),
+    linear-gradient(var(--theme-workspace), transparent);
+}
+.about-banner img {
+  width: clamp(76px, 11cqi, 94px);
+  height: auto;
+  aspect-ratio: 1;
+  object-fit: contain;
+  margin-bottom: 7px;
+}
+.web-settings .about-banner h2 {
+  display: block;
+  font-size: clamp(19px, 3.6cqi, 28px);
+  line-height: 1.35;
+  letter-spacing: .02em;
+  text-wrap: balance;
+}
+.release-version {
+  color: var(--theme-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.about-page > :is(.release-notes, .thanks) {
+  max-width: 632px;
+  margin-inline: max(var(--about-inset), (100% - 632px) / 2);
+}
+.web-settings .release-notes {
+  padding: 6px 0 30px;
+  border-bottom: 1px solid var(--soft-line);
+}
+.web-settings .release-notes header { margin: 0 0 13px; }
+.web-settings .release-notes header button {
+  min-height: 40px;
+  white-space: nowrap;
+  color: var(--theme-accent);
+  gap: 3px;
+}
+.web-settings .release-notes header button:hover { color: var(--theme-hover); }
+.web-settings .release-notes header svg { width: 15px; height: 15px; }
+.web-settings .release-notes ul {
+  display: grid;
+  gap: 20px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.web-settings .release-notes li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  line-height: 1.5;
+}
+.release-notes strong, .version-history strong {
+  color: var(--theme-ink);
+  font-size: 16px;
+  font-weight: 600;
+}
+.web-settings .release-notes p { margin-top: 2px; line-height: 1.55; text-wrap: balance; }
+.feature-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--ui-radius-control);
+  color: white;
+  box-shadow: inset 0 1px 1px #ffffff47, inset 0 -1px 2px #0000000d;
+}
+.feature-icon svg { width: 24px; height: 24px; stroke-width: 1.8; }
+.feature-icon.blue { background: linear-gradient(#50adff, #1677ec); }
+.feature-icon.green { background: linear-gradient(#52d6a6, #10a77c); }
+.feature-icon.orange { background: linear-gradient(#ffb54d, #f68420); }
+
+.web-settings .settings-dialog.version-history {
+  padding: 0;
+  width: min(560px, calc(100vw - 28px));
+  overflow: hidden;
+}
+.web-settings .version-history[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.web-settings .version-history header {
+  padding: 14px var(--card-pad);
+  border-bottom: 1px solid var(--soft-line);
+  margin: 0;
+}
+.version-history ol {
+  max-height: 60dvh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0 var(--card-pad);
+  overscroll-behavior: contain;
+}
+.version-history ol:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -3px; }
+.web-settings .version-history li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 5px;
+  padding: 16px 0;
+  line-height: 1.5;
+}
+.version-history li + li { border-top: 1px solid var(--soft-line); }
+.version-history time { font-size: 13px; font-variant-numeric: tabular-nums; }
+.web-settings .version-history p { grid-column: 1 / -1; line-height: 1.6; }
+
+.web-settings .thanks { text-align: center; padding-top: 28px; }
+.web-settings .thanks h2 {
+  justify-content: center;
+  letter-spacing: .15em;
+  padding-left: .15em;
+}
+.web-settings .thanks h2 button {
+  letter-spacing: inherit;
+  user-select: none;
+  touch-action: manipulation;
+  cursor: default;
+  padding: 8px;
+  margin: -8px;
+}
+.web-settings .thanks p { margin: 9px auto 18px; text-wrap: balance; }
+.web-settings .contribution {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: clamp(18px, 4cqi, 36px);
+  padding-block: 8px;
+  max-width: 520px;
+  margin: auto;
+  white-space: pre-line;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  text-align: left;
+  color: var(--theme-muted);
+}
+.web-settings .contribution span:first-child {
+  text-align: right;
+  color: var(--theme-ink);
+  font-weight: 550;
+}
+.web-settings .about-footer {
+  flex-direction: column;
+  gap: 0;
+  margin: 24px var(--card-pad) 0;
+  text-align: center;
+  color: var(--theme-muted);
+}
+.web-settings .repo-link {
+  display: inline-flex;
+  gap: 7px;
+  min-height: 40px;
+  padding-inline: 8px;
+  align-items: center;
+  font: 600 15px system-ui, sans-serif;
+  color: var(--theme-ink);
+  text-decoration: none;
+  border-radius: 10px;
+}
+.web-settings .repo-link:hover, .web-settings .repo-link:focus-visible { color: var(--theme-accent); }
+.web-settings .repo-link:focus-visible { outline: 2px solid var(--theme-accent); }
+.web-settings .about-footer small { font-size: 13px; }
+
+@container workspace (max-width: 520px) {
+  .web-settings > .web-card.about-page { --about-inset: 18px; padding-bottom: 22px; }
+  .web-settings .about-banner { padding-block: 25px 20px; }
+  .web-settings .release-notes { padding-bottom: 24px; }
+  .web-settings .release-notes li { gap: 12px; align-items: start; }
+  .web-settings .release-notes strong { font-size: 15px; }
+  .web-settings .release-notes header button,
+  .web-settings .about-page p, .web-settings .contribution { font-size: 13px; }
+  .feature-icon { width: 38px; height: 38px; margin-top: 2px; }
+  .feature-icon svg { width: 21px; height: 21px; }
+  .web-settings .thanks { padding-top: 22px; }
+}

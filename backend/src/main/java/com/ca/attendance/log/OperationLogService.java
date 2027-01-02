@@ -94,6 +94,23 @@ public class OperationLogService {
         }
     }
 
+    // 只保存当时的身份快照。返回独立的日志主键，绝不持久化会话凭据。
+    public long logWebAuthentication(String action, UserRepository.UserLoginRow user, String attemptedAccount,
+                                     String ip, String agent, String reason) {
+        // 失败尝试只能确定目标账号，不能据此认定操作人。已登录后的身份确认仍有操作人。
+        boolean attempted = action.equals("WEB_LOGIN_FAILURE") || action.equals("WEB_LOGIN_LOCKED");
+        return jdbc.queryForObject("""
+                INSERT INTO operation_logs(operator_user_id, operator_student_no, operator_name, action_type,
+                  target_type, target_id, reason, ip_address, user_agent, after_data)
+                VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id
+                """, Long.class, user == null || attempted ? null : user.id(),
+                user == null ? limited(attemptedAccount, 64) : user.studentNo(),
+                user == null ? null : user.name(), action,
+                action.startsWith("VERIFY_") ? "verification" : "authentication",
+                user == null ? null : user.id(), limited(reason,255), limited(ip,255), limited(agent,255),
+                user == null ? null : toJson(Map.of("role", user.role().name())));
+    }
+
     private String limited(String value, int maxLength) {
         if (value == null) {
             return null;

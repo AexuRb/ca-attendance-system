@@ -1,7 +1,9 @@
 package com.ca.attendance.training;
 
+import com.ca.attendance.settings.ReportingPeriod;
+import com.ca.attendance.settings.AcademicCalendar;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.ca.attendance.common.PaginationPolicy;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -10,12 +12,14 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
-import java.time.LocalDate;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/trainings")
 public class TrainingController {
+    @Autowired(required = false)
+    private AcademicCalendar calendar;
+
     private final TrainingService trainings;
 
     public TrainingController(TrainingService trainings) {
@@ -26,12 +30,12 @@ public class TrainingController {
     public TrainingService.TrainingSessionPage page(
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @ModelAttribute ReportingPeriod period,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = PaginationPolicy.DEFAULT_PAGE_SIZE_TEXT) int pageSize
     ) {
-        return trainings.page(keyword, status, from, to, page, pageSize);
+        var dates = period.resolve(calendar, false);
+        return trainings.page(keyword, status, dates.from(), dates.to(), page, pageSize);
     }
 
     @PostMapping
@@ -51,10 +55,10 @@ public class TrainingController {
 
     @GetMapping("/me")
     public List<MyTrainingRecordItem> myRecords(
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        return trainings.myRecords(from, to);
+        var dates = period.resolve(calendar, false);
+        return trainings.myRecords(dates.from(), dates.to());
     }
 
     @GetMapping("/{id}/participants/page")
@@ -85,8 +89,8 @@ public class TrainingController {
     }
 
     @PostMapping(value = "/{id}/participants/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public TrainingService.ImportResult importParticipants(@PathVariable long id, @RequestParam("file") MultipartFile file) {
-        return trainings.importParticipants(id, file);
+    public TrainingService.ImportResult importParticipants(@PathVariable long id, @RequestParam("file") MultipartFile file, @RequestParam(required=false) String previewToken) {
+        return trainings.importParticipants(id, file,previewToken);
     }
 
     @PostMapping(value = "/{id}/participants/import/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -109,9 +113,9 @@ public class TrainingController {
     @GetMapping("/export")
     public ResponseEntity<byte[]> exportSummary(@RequestParam(required = false) String keyword,
                                                 @RequestParam(required = false) String status,
-                                                @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-                                                @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        TrainingService.ExportFile file = trainings.exportSummary(keyword, status, from, to);
+                                                @ModelAttribute ReportingPeriod period) {
+        var dates = period.resolve(calendar, false);
+        TrainingService.ExportFile file = trainings.exportSummary(keyword, status, dates.from(), dates.to());
         return excel(file.filename(), file.bytes());
     }
 

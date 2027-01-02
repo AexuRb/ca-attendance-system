@@ -33,6 +33,35 @@ public class LoginAttemptGuard {
 
     private final Map<String, AttemptState> attempts = new HashMap<>();
     private final Clock clock;
+    private static final Policy SOURCE_POLICY = new Policy(15, Duration.ofMinutes(1),
+            Duration.ofSeconds(15), "此来源短时间内失败次数过多，请稍后重试");
+    private boolean web;
+    private Policy accountPolicy = REMOTE_POLICY;
+    private Policy globalPolicy = REMOTE_GLOBAL_POLICY;
+
+    // Web 登录、确认身份和修改密码均在同一写入门内执行。
+    synchronized void configure(WebSecurityPolicy.Rules rules) {
+        web = true;
+        globalPolicy = new Policy(30, Duration.ofMinutes(1), Duration.ofSeconds(10),
+                "短时间内失败次数过多，请稍后再试");
+        accountPolicy = new Policy(rules.maxFailures(), Duration.ofMinutes(15),
+                Duration.ofMinutes(rules.lockMinutes()), "尝试次数过多，请稍后重试或联系管理员");
+    }
+
+    synchronized Map<String, Instant> lockedAccounts() {
+        var result = new HashMap<String, Instant>();
+        var now = clock.instant();
+        attempts.forEach((k, v) -> {
+            if (k.startsWith("ACCOUNT|") && v.blockedUntil() != null && v.blockedUntil().isAfter(now)) {
+                result.put(k.substring("ACCOUNT|".length()), v.blockedUntil());
+            }
+        });
+        return Map.copyOf(result);
+    }
+
+    synchronized void unlock(String account) {
+        attempts.remove(key(account));
+    }
 
     @Autowired
     public LoginAttemptGuard() {
@@ -48,8 +77,9 @@ public class LoginAttemptGuard {
             return;
         }
         Instant now = clock.instant();
-        requireAllowed(REMOTE_GLOBAL_KEY, REMOTE_GLOBAL_POLICY, now);
-        requireAllowed(key(account), REMOTE_POLICY, now);
+        requireAllowed(REMOTE_GLOBAL_KEY, globalPolicy, now);
+        if (separateSource(context)) requireAllowed("SOURCE|" + context.clientAddress(), SOURCE_POLICY, now);
+        requireAllowed(key(account), accountPolicy, now);
     }
 
     private void requireAllowed(String key, Policy policy, Instant now) {
@@ -75,13 +105,16 @@ public class LoginAttemptGuard {
             return new FailureResult(0, false, null);
         }
         Instant now = clock.instant();
-        FailureResult accountFailure = recordFailure(key(account), REMOTE_POLICY, now);
-        FailureResult globalFailure = recordFailure(REMOTE_GLOBAL_KEY, REMOTE_GLOBAL_POLICY, now);
+        FailureResult accountFailure = recordFailure(key(account), accountPolicy, now);
+        FailureResult globalFailure = recordFailure(REMOTE_GLOBAL_KEY, globalPolicy, now);
+        FailureResult sourceFailure = separateSource(context)
+                ? recordFailure("SOURCE|" + context.clientAddress(), SOURCE_POLICY, now)
+                : new FailureResult(0, false, null);
         cleanup(now);
         return new FailureResult(
                 accountFailure.failures(),
-                accountFailure.lockedNow() || globalFailure.lockedNow(),
-                latest(accountFailure.blockedUntil(), globalFailure.blockedUntil())
+                accountFailure.lockedNow() || globalFailure.lockedNow() || sourceFailure.lockedNow(),
+                latest(accountFailure.blockedUntil(), latest(globalFailure.blockedUntil(), sourceFailure.blockedUntil()))
         );
     }
 
@@ -99,9 +132,13 @@ public class LoginAttemptGuard {
         attempts.remove(key(account));
     }
 
+    private boolean separateSource(AuthService.LoginContext context) {
+        return web && !"127.0.0.1".equals(context.clientAddress());
+    }
+
     private String key(String account) {
         String normalizedAccount = account == null ? "" : account.trim().toLowerCase(Locale.ROOT);
-        return "REMOTE|" + normalizedAccount;
+        return "ACCOUNT|" + normalizedAccount;
     }
 
     private Instant latest(Instant left, Instant right) {

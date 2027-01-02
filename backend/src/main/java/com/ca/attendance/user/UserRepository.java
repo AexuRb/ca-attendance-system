@@ -25,6 +25,16 @@ public class UserRepository {
             )
             """;
     private final JdbcTemplate jdbc;
+    private boolean web;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void profile(org.springframework.core.env.Environment env) {
+        web = env.matchesProfiles("web");
+    }
+
+    private boolean limitRoster() {
+        return web && com.ca.attendance.auth.AuthContext.current().role() != Role.ADMIN;
+    }
 
     private final RowMapper<UserSummary> summaryMapper = (rs, rowNum) -> new UserSummary(
             rs.getLong("id"),
@@ -191,9 +201,9 @@ public class UserRepository {
         return jdbc.queryForList("""
                 SELECT DISTINCT grade
                 FROM users
-                WHERE grade IS NOT NULL AND grade <> ''
+                WHERE grade IS NOT NULL AND grade <> '' AND (? = 0 OR role <> 'ADMIN')
                 ORDER BY grade DESC
-                """, String.class);
+                """, String.class, limitRoster() ? 1 : 0);
     }
 
     public record UserLoginRow(
@@ -220,6 +230,7 @@ public class UserRepository {
                        OR phone LIKE ? ESCAPE '\\' OR major LIKE ? ESCAPE '\\')
                 """);
         List<Object> args = new ArrayList<>(List.of(like, like, like, like));
+        if (limitRoster()) where.append(" AND role <> 'ADMIN'");
         if (role != null && !role.isBlank()) {
             where.append(" AND role = ?");
             args.add(role);

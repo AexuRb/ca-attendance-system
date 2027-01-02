@@ -1,5 +1,6 @@
 package com.ca.attendance.desktop;
 
+import org.springframework.context.annotation.Profile;
 import com.ca.attendance.common.ApiException;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.ResponseEntity;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.net.InetAddress;
 
+@Profile("!web")
 @RestController
 @RequestMapping("/api/desktop")
 public class DesktopControlController {

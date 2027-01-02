@@ -30,6 +30,9 @@ import static com.ca.attendance.common.JdbcWriteChecks.requireOne;
 
 @Service
 public class DutyScheduleService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.common.WebRevisions versions;
+
     private static final Pattern STUDENT_NO_PATTERN = Pattern.compile("\\d{1,32}");
     private static final DateTimeFormatter TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
 
@@ -158,6 +161,7 @@ public class DutyScheduleService {
         AuthUser current = AuthContext.current();
         requireManage(current);
         DutyScheduleSlotItem before = find(id).orElseThrow(() -> ApiException.notFound("排班不存在"));
+        if (versions != null) versions.check(before);
         SlotValues values = slotValues(request, before);
         int updated = jdbc.update("""
                 UPDATE duty_schedule_slots
@@ -187,6 +191,7 @@ public class DutyScheduleService {
         AuthUser current = AuthContext.current();
         requireManage(current);
         DutyScheduleSlotItem before = find(id).orElseThrow(() -> ApiException.notFound("排班不存在"));
+        if (versions != null) versions.check(before);
         int updated = jdbc.update("""
                 UPDATE duty_schedule_slots
                 SET status = 'ARCHIVED', updated_by = ?, updated_at = datetime('now', 'localtime')

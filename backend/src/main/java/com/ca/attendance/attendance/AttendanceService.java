@@ -4,6 +4,7 @@ import com.ca.attendance.access.RolePermissionPolicy;
 import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.common.WebRevisions;
 import com.ca.attendance.common.EffectiveStatus;
 import com.ca.attendance.common.ExportRowLimit;
 import com.ca.attendance.common.PaginationPolicy;
@@ -36,6 +37,9 @@ import java.util.UUID;
 
 @Service
 public class AttendanceService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebRevisions versions;
+
     private static final int BULK_REVIEW_BATCH_SIZE = 200;
     private static final long MANUAL_TIME_FUTURE_TOLERANCE_MINUTES = 5;
 
@@ -186,6 +190,16 @@ public class AttendanceService {
         }
     }
 
+    /** 已授权 Web 签到台与设备审计、提交回执使用同一外层事务。 */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public SubmitResponse submitConfirmed(String studentNo, String action, LocalDate date) {
+        var response = submitPublicTransaction(studentNo, UUID.randomUUID().toString());
+        if (!response.action().equals(action) || !response.submittedAt().toLocalDate().equals(date)) {
+            throw ApiException.conflict("在场状态或日期已变化，请重新查询");
+        }
+        return response;
+    }
+
     private SubmitResponse submitPublicTransaction(String normalizedStudentNo, String normalizedRequestId) {
         LocalDateTime now = LocalDateTime.now(clock);
         submissionRetention.cleanupExpired(now);
@@ -287,7 +301,9 @@ public class AttendanceService {
                 items,
                 summary.recordCount(),
                 summary.itemCount(),
-                summary.recordCount() > items.size()
+                summary.recordCount() > items.size(),
+                versions == null ? null : WebRevisions.fingerprint(summary.recordCount() > items.size()
+                        ? records.allPendingForReviewer(current.id(), minister) : items)
         );
     }
 
@@ -306,6 +322,12 @@ public class AttendanceService {
         AttendanceRecord record = records.findById(id).orElseThrow(() -> ApiException.notFound("记录不存在"));
         if (current.role() == Role.MINISTER && current.id() == record.userId()) {
             throw ApiException.forbidden("部长不能审核自己的记录");
+        }
+        if (versions != null) {
+            if (current.role() == Role.MINISTER && record.userRole() != Role.MEMBER) {
+                throw ApiException.forbidden("部长只能审核普通成员");
+            }
+            versions.check(record);
         }
         String normalizedPart = normalizePart(part);
         String status = switch (action.toUpperCase()) {
@@ -346,6 +368,21 @@ public class AttendanceService {
         List<AttendanceRecord> candidates = allPending
                 ? records.allPendingForReviewer(current.id(), current.role() == Role.MINISTER)
                 : findBulkCandidates(requestedIds);
+        if (versions != null) {
+            if (current.role() == Role.MINISTER && candidates.stream().anyMatch(row -> row.userRole() != Role.MEMBER)) {
+                throw ApiException.forbidden("部长只能审核普通成员");
+            }
+            if (allPending) {
+                versions.require(WebRevisions.fingerprint(candidates), request.queueRevision());
+            } else {
+                if (requestedIds.size() != candidates.size() || request.revisions() == null) {
+                    throw ApiException.conflict("待审核记录有变化，请刷新后核对");
+                }
+                for (var candidate : candidates) {
+                    versions.require(candidate.revision(), request.revisions().get(candidate.id()));
+                }
+            }
+        }
         int matched = candidates.size();
         int skipped = 0;
         List<String> errors = new ArrayList<>();
@@ -477,6 +514,7 @@ public class AttendanceService {
             throw ApiException.notFound("记录不存在");
         }
         AttendanceRecord before = records.findById(id).orElseThrow(() -> ApiException.notFound("记录不存在"));
+        if (versions != null) versions.check(before);
         if (current.role() == Role.MINISTER) {
             requireMinisterRecordAccess(before, request.checkInTime().toLocalDate());
             if (Boolean.TRUE.equals(request.recomputeSnapshot())) {
@@ -606,6 +644,7 @@ public class AttendanceService {
             throw ApiException.badRequest("删除签到记录必须填写原因");
         }
         AttendanceRecord before = records.findById(id).orElseThrow(() -> ApiException.notFound("记录不存在"));
+        if (versions != null) versions.check(before);
         if (current.role() == Role.MINISTER) {
             requireMinisterRecordAccess(before, before.dutyDate());
         }
@@ -909,11 +948,18 @@ public class AttendanceService {
             List<AttendanceRecord> items,
             long recordCount,
             long itemCount,
-            boolean truncated
+            boolean truncated,
+            @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+            String queueRevision
     ) {
     }
 
-    public record BulkReviewRequest(List<Long> ids, String part, String scope) {
+    public record BulkReviewRequest(List<Long> ids, String part, String scope,
+                                    Map<Long,String> revisions, String queueRevision) {
+        public BulkReviewRequest(List<Long> ids, String part, String scope) {
+            this(ids, part, scope, null, null);
+        }
+
         public BulkReviewRequest(List<Long> ids, String part) {
             this(ids, part, "SELECTED");
         }

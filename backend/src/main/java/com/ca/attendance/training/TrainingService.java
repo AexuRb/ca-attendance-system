@@ -4,19 +4,19 @@ import com.ca.attendance.access.RolePermissionPolicy;
 import com.ca.attendance.auth.AuthContext;
 import com.ca.attendance.auth.AuthUser;
 import com.ca.attendance.common.ApiException;
+import com.ca.attendance.common.WebRevisions;
 import com.ca.attendance.common.ExcelImportPolicy;
 import com.ca.attendance.common.ExportRowLimit;
 import com.ca.attendance.common.Role;
 import com.ca.attendance.log.OperationLogService;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
-import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
@@ -33,6 +33,13 @@ import static com.ca.attendance.common.JdbcWriteChecks.requireOne;
 
 @Service
 public class TrainingService {
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.ca.attendance.common.ImportConfirmation confirmation;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebRevisions versions;
+    @org.springframework.beans.factory.annotation.Autowired
+    private TransactionOperations transactions = TransactionOperations.withoutTransaction();
+
     private static final Pattern STUDENT_NO_PATTERN = Pattern.compile("\\d{1,32}");
     private static final int ISSUE_LIMIT = 20;
 
@@ -41,6 +48,9 @@ public class TrainingService {
     private final TrainingQueryService queries;
     private final TrainingExcelExportService excelExports;
     private final TrainingParticipantImportParser participantImports;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private WebTrainingRules webRules;
 
     public TrainingService(JdbcTemplate jdbc, OperationLogService logs, TrainingQueryService queries,
                            TrainingExcelExportService excelExports,
@@ -108,6 +118,7 @@ public class TrainingService {
         AuthUser current = AuthContext.current();
         requireManageTrainings(current);
         TrainingSessionItem before = findSession(id).orElseThrow(() -> ApiException.notFound("培训不存在"));
+        if (versions != null) versions.check(before);
         SessionValues values = sessionValues(request, before);
         int updated = jdbc.update("""
                 UPDATE training_sessions
@@ -127,9 +138,31 @@ public class TrainingService {
                 id
         );
         requireOne(updated, "培训状态已经变化，请刷新后重试");
+        if (versions != null && "CANCELED".equals(values.status())) releaseStations(id);
         TrainingSessionItem after = findSession(id).orElseThrow();
         logs.log("UPDATE_TRAINING", "training_sessions", id, before, after, "修改培训");
         return after;
+    }
+
+    private void releaseStations(long id) {
+        jdbc.update("""
+                UPDATE web_devices SET training_id=NULL,task_mode='UNASSIGNED',paused=0,revision=revision+1
+                WHERE training_id=?
+                """, id);
+    }
+
+    @Transactional
+    public void deleteWebSession(long id, long rosterRevision) {
+        requireManageTrainings(AuthContext.current());
+        if (versions == null) throw ApiException.forbidden("此入口仅供 Web 版使用");
+        var before = findSession(id).orElseThrow(() -> ApiException.notFound("培训不存在"));
+        versions.check(before);
+        long revision = jdbc.queryForObject(
+                "SELECT COALESCE((SELECT revision FROM web_training_rules WHERE session_id=?),0)", Long.class, id);
+        if (revision != rosterRevision) throw ApiException.conflict("名单已变化，请重新核对");
+        releaseStations(id);
+        requireOne(jdbc.update("DELETE FROM training_sessions WHERE id=? AND status<>'ARCHIVED'",id), "培训已变化");
+        logs.log("DELETE_TRAINING", "training_sessions", id, before, null, "删除培训及参与名单");
     }
 
     @Transactional
@@ -137,6 +170,7 @@ public class TrainingService {
         AuthUser current = AuthContext.current();
         requireManageTrainings(current);
         TrainingSessionItem before = findSession(id).orElseThrow(() -> ApiException.notFound("培训不存在"));
+        if (versions != null) versions.check(before);
         int updated = jdbc.update("""
                 UPDATE training_sessions
                 SET status = 'ARCHIVED', updated_by = ?, updated_at = datetime('now', 'localtime')
@@ -185,6 +219,7 @@ public class TrainingService {
         requireManageTrainings(current);
         TrainingParticipantItem before = findParticipant(sessionId, participantId)
                 .orElseThrow(() -> ApiException.notFound("参与记录不存在"));
+        if (versions != null) versions.check(before);
         TrainingSessionItem session = findSession(sessionId).orElseThrow(() -> ApiException.notFound("培训不存在"));
         ParticipantValues values = participantValues(request, "MANUAL", defaultDurationHours(session), before.durationHours());
         int updated;
@@ -219,6 +254,7 @@ public class TrainingService {
         requireManageTrainings(current);
         TrainingParticipantItem before = findParticipant(sessionId, participantId)
                 .orElseThrow(() -> ApiException.notFound("参与记录不存在"));
+        if (versions != null) versions.check(before);
         int deleted = jdbc.update(
                 "DELETE FROM training_participants WHERE id = ? AND session_id = ?",
                 participantId,
@@ -228,46 +264,73 @@ public class TrainingService {
         logs.log("DELETE_TRAINING_PARTICIPANT", "training_participants", participantId, before, Map.of("deleted", true), "删除培训参与记录");
     }
 
-    @Transactional
     public ImportResult importParticipants(long sessionId, MultipartFile file) {
-        AuthUser current = AuthContext.current();
-        requireManageTrainings(current);
-        ensureSessionExists(sessionId);
-        ExcelImportPolicy.validateFile(file, "培训名单");
-        try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
-            Sheet sheet = workbook.getNumberOfSheets() == 0 ? null : workbook.getSheetAt(0);
-            if (sheet == null) {
-                throw ApiException.badRequest("Excel 文件没有工作表");
-            }
-            ImportResult result = importSheet(sessionId, sheet, current.id());
-            if (!result.errors().isEmpty()) {
-                throw ApiException.badRequest(importFailureMessage(result.errors()));
-            }
-            logs.log("IMPORT_TRAINING_PARTICIPANTS", "training_participants", sessionId, null, result, "导入培训参与名单");
-            return result;
-        } catch (ApiException ex) {
-            throw ex;
-        } catch (DataAccessException ex) {
-            throw ex;
-        } catch (Exception ex) {
-            throw ApiException.badRequest("Excel 文件读取失败，请确认文件格式正确");
-        }
+        return importParticipants(sessionId,file,null);
     }
 
-    @Transactional(readOnly = true)
+    public ImportResult importParticipants(long sessionId, MultipartFile file, String token) {
+        AuthUser current = AuthContext.current();
+        requireManageTrainings(current);
+        var hours = importHours(sessionId);
+        var parsed = parseImport(file, hours);
+        return transactions.execute(status -> {
+            var prepared = prepareImport(sessionId, hours, parsed);
+            if (!prepared.errors().isEmpty()) throw ApiException.badRequest(importFailureMessage(prepared.errors()));
+            if (confirmation!=null) confirmation.confirm(token,"training/"+sessionId,file,
+                    List.of(hours,prepared,importTarget(sessionId),importRoster(sessionId)));
+            ImportResult result = importRows(sessionId, prepared, current.id());
+            logs.log("IMPORT_TRAINING_PARTICIPANTS", "training_participants", sessionId, null, result, "导入培训参与名单");
+            return result;
+        });
+    }
+
     public ImportPreview previewParticipants(long sessionId, MultipartFile file) {
         requireManageTrainings(AuthContext.current());
-        ensureSessionExists(sessionId);
+        var hours = importHours(sessionId);
+        var parsed = parseImport(file, hours);
+        return transactions.execute(status -> {
+            var prepared = prepareImport(sessionId, hours, parsed);
+            boolean valid = prepared.errors().isEmpty() && !prepared.rows().isEmpty();
+            // 完整名单只用于有效 Web 导入的二次确认，空文件无需读取名单。
+            var roster = valid && confirmation != null ? importRoster(sessionId) : List.<Map<String,Object>>of();
+            Set<String> existing = new HashSet<>();
+            if (valid && confirmation != null) {
+                for (var row : roster) existing.add((String) row.get("student_no_snapshot"));
+            } else if (!prepared.rows().isEmpty()) {
+                existing.addAll(jdbc.query("SELECT student_no_snapshot FROM training_participants WHERE session_id=?",
+                        (rs,n) -> rs.getString(1), sessionId));
+            }
+            List<ImportPreviewRow> rows = prepared.rows().stream().map(row -> new ImportPreviewRow(
+                    row.row(), row.values().studentNo(), row.values().name(), row.values().durationHours(), row.values().remark(), existing.contains(row.values().studentNo())
+            )).toList();
+            return new ImportPreview(valid,
+                    rows.size() + prepared.skipped(), prepared.skipped(), prepared.errors(), rows, !valid || confirmation==null ? null :
+                            confirmation.preview("training/"+sessionId,file,List.of(hours,prepared,importTarget(sessionId),roster)));
+        });
+    }
+
+    private List<Map<String,Object>> importRoster(long sessionId) {
+        return jdbc.queryForList("SELECT * FROM training_participants WHERE session_id=? ORDER BY id",sessionId);
+    }
+
+    private TrainingSessionItem importTarget(long id) {
+        var session = findSession(id).orElseThrow(() -> ApiException.notFound("培训不存在"));
+        if (confirmation != null && !("PLANNED".equals(session.status()) || "COMPLETED".equals(session.status()))) {
+            throw ApiException.conflict("培训场次已停止登记，请重新选择");
+        }
+        return session;
+    }
+
+    private BigDecimal importHours(long id) {
+        return defaultDurationHours(importTarget(id));
+    }
+
+    private TrainingParticipantImportParser.ParseResult parseImport(MultipartFile file, BigDecimal hours) {
         ExcelImportPolicy.validateFile(file, "培训名单");
         try (InputStream input = file.getInputStream(); Workbook workbook = WorkbookFactory.create(input)) {
             if (workbook.getNumberOfSheets() == 0) throw ApiException.badRequest("Excel 文件没有工作表");
-            PreparedImport prepared = prepareImport(sessionId, workbook.getSheetAt(0));
-            List<ImportPreviewRow> rows = prepared.rows().stream().map(row -> new ImportPreviewRow(
-                    row.row(), row.values().studentNo(), row.values().name(), row.values().durationHours(), row.values().remark()
-            )).toList();
-            return new ImportPreview(prepared.errors().isEmpty() && !rows.isEmpty(),
-                    rows.size() + prepared.skipped(), prepared.skipped(), prepared.errors(), rows);
-        } catch (ApiException | DataAccessException ex) {
+            return participantImports.parse(workbook.getSheetAt(0), hours);
+        } catch (ApiException ex) {
             throw ex;
         } catch (Exception ex) {
             throw ApiException.badRequest("Excel 文件读取失败，请确认文件格式正确");
@@ -330,9 +393,7 @@ public class TrainingService {
         return queries.myRecords(current.id(), from, to);
     }
 
-    private ImportResult importSheet(long sessionId, Sheet sheet, long operatorId) {
-        PreparedImport prepared = prepareImport(sessionId, sheet);
-        if (!prepared.errors().isEmpty()) return new ImportResult(0, 0, prepared.skipped(), prepared.errors());
+    private ImportResult importRows(long sessionId, PreparedImport prepared, long operatorId) {
         int created = 0;
         int updated = 0;
         Set<String> existingStudentNumbers = new HashSet<>(jdbc.queryForList(
@@ -352,16 +413,22 @@ public class TrainingService {
         return new ImportResult(created, updated, prepared.skipped(), prepared.errors());
     }
 
-    private PreparedImport prepareImport(long sessionId, Sheet sheet) {
-        TrainingSessionItem session = findSession(sessionId).orElseThrow(() -> ApiException.notFound("培训不存在"));
-        BigDecimal defaultDuration = defaultDurationHours(session);
-        TrainingParticipantImportParser.ParseResult parsed = participantImports.parse(sheet, defaultDuration);
+    private PreparedImport prepareImport(long sessionId, BigDecimal hours,
+                                         TrainingParticipantImportParser.ParseResult parsed) {
+        if (importHours(sessionId).compareTo(hours) != 0) {
+            throw ApiException.conflict("场次时长已变化，请重新校验导入文件");
+        }
         List<PreparedImportRow> rows = new ArrayList<>();
         List<String> errors = new ArrayList<>(parsed.errors());
         int skipped = parsed.skipped();
+        Set<String> seen = new HashSet<>();
         for (TrainingParticipantImportParser.ParsedRow row : parsed.rows()) {
             try {
-                rows.add(new PreparedImportRow(row.rowNumber(), importParticipantValues(row)));
+                var values = importParticipantValues(row);
+                if (webRules != null && !seen.add(values.studentNo())) {
+                    throw ApiException.badRequest("同一成员重复登记");
+                }
+                rows.add(new PreparedImportRow(row.rowNumber(), values));
             } catch (ApiException ex) {
                 skipped++;
                 addIssue(errors, "第 " + row.rowNumber() + " 行：" + ex.getMessage());
@@ -370,8 +437,8 @@ public class TrainingService {
         return new PreparedImport(rows, skipped, errors);
     }
 
-    public record ImportPreview(boolean valid, int sourceRows, int errorCount, List<String> errors, List<ImportPreviewRow> rows) {}
-    public record ImportPreviewRow(int row, String studentNo, String name, BigDecimal durationHours, String remark) {}
+    public record ImportPreview(boolean valid, int sourceRows, int errorCount, List<String> errors, List<ImportPreviewRow> rows,String token) {}
+    public record ImportPreviewRow(int row, String studentNo, String name, BigDecimal durationHours, String remark, boolean existing) {}
     private record PreparedImportRow(int row, ParticipantValues values) {}
     private record PreparedImport(List<PreparedImportRow> rows, int skipped, List<String> errors) {}
 
@@ -384,6 +451,7 @@ public class TrainingService {
             studentNo = user.studentNo();
         } else {
             user = findUser(studentNo).orElse(null);
+            if (webRules != null && user == null) throw ApiException.badRequest("该学号尚未建档，不能登记培训");
         }
         return new ParticipantValues(
                 user == null ? null : user.id(),
@@ -478,6 +546,7 @@ public class TrainingService {
             throw ApiException.badRequest("学号格式不正确");
         } else {
             user = findUser(studentNo).orElse(null);
+            if (webRules != null && user == null) throw ApiException.badRequest("该学号尚未建档，不能登记培训");
         }
         String name = user == null ? requestedName : user.name();
         return new ParticipantValues(
@@ -559,6 +628,10 @@ public class TrainingService {
     }
 
     private BigDecimal defaultDurationHours(TrainingSessionItem session) {
+        return webRules == null ? timeBasedHours(session) : webRules.hours(session);
+    }
+
+    static BigDecimal timeBasedHours(TrainingSessionItem session) {
         LocalTime start = session.startTime();
         LocalTime end = session.endTime();
         if (start == null || end == null || !end.isAfter(start)) {

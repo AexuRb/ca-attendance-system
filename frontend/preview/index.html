@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-appearance="classic" data-palette="mist">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#EEF2F6">
+    <link rel="icon" href="/brand/ca-logo-black.png">
+    <title>本机预览 · 计算机协会值班管理系统</title>
+  </head>
+  <body style="margin: 0">
+    <div id="app">
+      <div style="display:grid;place-content:center;min-height:100vh;background:#eef2f6;color:#425970;font:16px system-ui;text-align:center">
+        <p role="status" id="boot-status">正在加载计算机协会值班管理系统…</p>
+        <a href="" hidden id="retry">重新加载</a>
+      </div>
+    </div>
+    <script>
+      function loadFailed() {
+        const status = document.getElementById('boot-status')
+        if (status) {
+          status.textContent = '页面加载失败，请检查本地预览服务后重试。'
+          document.getElementById('retry').hidden = false
+        }
+      }
+      window.addEventListener('error', loadFailed, { capture: true, once: true })
+      window.setTimeout(loadFailed, 12000)
+    </script>
+    <script type="module" src="../src/web/preview/main.ts"></script>
+  </body>
+</html>

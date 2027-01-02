@@ -24,12 +24,21 @@ public class RemoteAccessPolicy {
             "/api/public/duty-periods", "/api/public/duty-weekdays");
     private final int remotePort;
 
+    private boolean web;
+    private boolean trustedLocalProxy;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void detectWebProfile(org.springframework.core.env.Environment env) {
+        web = env.matchesProfiles("web");
+        trustedLocalProxy = web && env.getProperty("app.web.trust-local-proxy", Boolean.class, false);
+    }
+
     public RemoteAccessPolicy(@Value("${app.remote.port:8081}") int remotePort) {
         this.remotePort = remotePort;
     }
 
     public boolean isRemote(HttpServletRequest request) {
-        return remotePort > 0 && request.getLocalPort() == remotePort;
+        return web || remotePort > 0 && request.getLocalPort() == remotePort;
     }
 
     public boolean roleAllowed(Role role) {
@@ -58,12 +67,13 @@ public class RemoteAccessPolicy {
         return new AuthService.LoginContext(
                 remote,
                 remote ? remoteClientAddress(request) : "127.0.0.1",
-                limited(request.getHeader("User-Agent"))
+                limited(request.getHeader("User-Agent")), web
         );
     }
 
     public AccessContext context(HttpServletRequest request) {
         boolean remote = isRemote(request);
+        if (web) return new AccessContext("WEB", false, Arrays.stream(Role.values()).map(Role::name).toList());
         return new AccessContext(
                 remote ? "REMOTE_ADMIN" : "LOCAL",
                 !remote,
@@ -72,8 +82,29 @@ public class RemoteAccessPolicy {
     }
 
     private String remoteClientAddress(HttpServletRequest request) {
-        // The tunnel terminates locally, so client-supplied forwarding headers are not trusted.
-        return limited(request.getRemoteAddr());
+        String peer = limited(request.getRemoteAddr());
+        if (!trustedLocalProxy || !"127.0.0.1".equals(peer)) return peer;
+        // 只在明确启用且代理覆盖此头时使用。拒绝地址列表、主机名和带作用域的地址。
+        var values = request.getHeaders("X-Real-IP");
+        String ip = values.hasMoreElements() ? values.nextElement() : "";
+        if (values.hasMoreElements() || ip.length() > 45) throw ApiException.badRequest("反向代理来源地址无效");
+        if (ip.matches("[0-9]{1,3}(?:[.][0-9]{1,3}){3}")) {
+            String[] parts = ip.split("[.]");
+            for (int i = 0; i < parts.length; i++) {
+                int number = Integer.parseInt(parts[i]);
+                if (number > 255) throw ApiException.badRequest("反向代理来源地址无效");
+                parts[i] = Integer.toString(number);
+            }
+            return String.join(".", parts);
+        }
+        if (ip.contains(":") && ip.matches("[0-9a-fA-F:.]+")) {
+            try {
+                return java.net.InetAddress.getByName(ip).getHostAddress();
+            } catch (java.net.UnknownHostException invalid) {
+                // 代理启用后不回退到可被客户端伪造的其他头。
+            }
+        }
+        throw ApiException.badRequest("反向代理来源地址无效");
     }
 
     private String limited(String value) {

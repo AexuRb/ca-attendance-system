@@ -9,18 +9,29 @@
     </div>
     <div v-if="view === 'week' && activeWeekdays.length" class="schedule-week-scroll" tabindex="0" aria-label="整周排班矩阵，可横向滚动">
       <table class="schedule-week-matrix">
-        <thead><tr><th scope="col">时段 / 星期</th><th v-for="day in activeWeekdays" :key="day.value" scope="col">{{ day.label }}</th></tr></thead>
+        <thead>
+          <tr>
+            <th scope="col"><slot name="corner">时段 / 星期</slot></th>
+            <th v-for="day in activeWeekdays" :key="day.value" scope="col">
+              <slot name="weekday" :day="day">{{ day.label }}</slot>
+            </th>
+          </tr>
+        </thead>
         <tbody><tr v-for="period in periods" :key="periodKey(period)">
-          <th scope="row">{{ shortTime(period.startTime) }}–{{ shortTime(period.endTime) }}</th>
+          <th scope="row">
+            <slot name="period" :period="period">{{ shortTime(period.startTime) }}–{{ shortTime(period.endTime) }}</slot>
+          </th>
           <td v-for="day in activeWeekdays" :key="day.value">
             <template v-if="slotsFor(day.value, period).length">
               <component :is="overviewOnly ? 'div' : 'button'" v-for="slot in slotsFor(day.value, period)" :key="slot.id" :type="overviewOnly ? undefined : 'button'" class="schedule-week-slot" @click="openDay(day.value)">
-                <strong>{{ slot.title }}</strong>
-                <span>{{ slot.assignees?.length ? slot.assignees.map(person => person.name).join('、') : '已建排班 · 暂无人' }}</span>
-                <small v-if="!slot.enabled || !day.enabled">签到台隐藏</small>
+                <slot name="shift" :shift="slot" :day="day">
+                  <strong>{{ slot.title }}</strong>
+                  <span>{{ slot.assignees?.length ? slot.assignees.map(person => person.name).join('、') : '已建排班 · 暂无人' }}</span>
+                  <small v-if="!slot.enabled || !day.enabled">签到台隐藏</small>
+                </slot>
               </component>
             </template>
-            <button v-else-if="!overviewOnly && !readOnly" class="button text small" type="button" @click="addAt(day.value, period)">未建排班 · 新增</button>
+            <button v-else-if="!overviewOnly && !readOnly" class="button text small" type="button" @click="addAt(day.value, period)"><slot name="empty">未建排班 · 新增</slot></button>
             <span v-else>未建排班</span>
           </td>
         </tr></tbody>
@@ -54,6 +65,7 @@
 
     <Transition :name="motionDirection > 0 ? 'schedule-day-next' : 'schedule-day-previous'" mode="out-in">
     <div :key="selectedWeekday" class="schedule-focus-workspace">
+      <slot name="daily" :day="selectedDay" :groups="dailyGroups">
       <aside
         class="schedule-focus-summary"
         :aria-label="`${selectedDay?.label}排班概览`"
@@ -124,6 +136,7 @@
           </article>
         </div>
       </section>
+      </slot>
     </div>
     </Transition>
     </template>
@@ -200,6 +213,12 @@ useHorizontalSelection(dayNav, selectedWeekday);
 const selectedDay = computed(() =>
   visibleWeekdays.value.find((day) => day.value === selectedWeekday.value),
 );
+const dailyGroups = computed(() => props.periods.map(period => ({
+  key: periodKey(period),
+  start: shortTime(period.startTime),
+  end: shortTime(period.endTime),
+  shifts: slotsFor(selectedWeekday.value, period),
+})));
 const selectedDaySlotCount = computed(() =>
   props.slots.filter(
     (slot) => Number(slot.weekday) === selectedWeekday.value,

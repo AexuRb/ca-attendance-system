@@ -1,5 +1,6 @@
 package com.ca.attendance.auth;
 
+import org.springframework.context.annotation.Profile;
 import com.ca.attendance.access.RemoteAccessPolicy;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -7,6 +8,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.*;
 
+@Profile("!web")
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {

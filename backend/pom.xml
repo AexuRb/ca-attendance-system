@@ -13,17 +13,24 @@
 
     <groupId>com.ca</groupId>
     <artifactId>attendance-backend</artifactId>
-    <version>3.6.7</version>
+    <version>${revision}</version>
     <name>attendance-backend</name>
     <description>Computer Association duty attendance backend</description>
 
     <properties>
+        <revision>3.6.7</revision>
         <java.version>21</java.version>
         <poi.version>5.5.1</poi.version>
         <sqlite.version>3.53.2.0</sqlite.version>
+        <attendance.build.directory>${project.basedir}/target</attendance.build.directory>
     </properties>
 
     <dependencies>
+        <dependency>
+            <groupId>com.ibm.icu</groupId>
+            <artifactId>icu4j</artifactId>
+            <version>78.1</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>
@@ -68,6 +75,7 @@
     </dependencies>
 
     <build>
+        <directory>${attendance.build.directory}</directory>
         <finalName>attendance-backend</finalName>
         <plugins>
             <plugin>
@@ -76,4 +84,32 @@
             </plugin>
         </plugins>
     </build>
+
+    <!-- Keep the Web classpath separate from the desktop build and local preview. -->
+    <profiles>
+        <profile>
+            <id>web-ui</id>
+            <properties>
+                <revision>4.0.0</revision>
+                <attendance.build.directory>${project.basedir}/target/web-build</attendance.build.directory>
+            </properties>
+            <build>
+                <finalName>attendance-web</finalName>
+                <resources>
+                    <resource>
+                        <directory>src/main/resources</directory>
+                        <excludes>
+                            <exclude>static/**</exclude>
+                        </excludes>
+                    </resource>
+                    <resource>
+                        <directory>${project.basedir}/target/web-resources</directory>
+                        <includes>
+                            <include>ca-web/**</include>
+                        </includes>
+                    </resource>
+                </resources>
+            </build>
+        </profile>
+    </profiles>
 </project>

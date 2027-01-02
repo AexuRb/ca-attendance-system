@@ -8,6 +8,13 @@ final class BackupSchema {
     static final int LEGACY_SCHEMA_VERSION = 1;
     static final int MEMBER_ASSESSMENT_SCHEMA_VERSION = 5;
     static final int SCHEMA_VERSION = MEMBER_ASSESSMENT_SCHEMA_VERSION;
+    static final int WEB_SCHEMA_VERSION = 7;
+    static final List<String> WEB_TABLES = List.of("web_announcements", "web_preferences", "web_training_rules");
+
+    static List<String> tables(boolean web) {
+        return web ? java.util.stream.Stream.concat(RESTORE_TABLE_ORDER.stream(), WEB_TABLES.stream()).toList()
+                   : RESTORE_TABLE_ORDER;
+    }
 
     static final Set<String> LEGACY_REQUIRED_TABLES = Set.of(
             "users",
@@ -58,6 +65,10 @@ final class BackupSchema {
     );
 
     static final Map<String, Set<String>> TABLE_COLUMNS = Map.ofEntries(
+            Map.entry("web_announcements", Set.of("id", "title", "content", "state", "public_visible",
+                    "pinned", "starts_at", "ends_at", "updated_at", "revision")),
+            Map.entry("web_preferences", Set.of("user_id", "theme", "animations")),
+            Map.entry("web_training_rules", Set.of("session_id", "duration_hours", "revision")),
             Map.entry("users", Set.of(
                     "id", "student_no", "name", "password_hash", "role", "status", "phone", "major", "grade", "qq",
                     "must_change_password", "last_login_at", "disabled_at", "disabled_by", "created_by", "updated_by",
@@ -113,6 +124,9 @@ final class BackupSchema {
     );
 
     static final Map<String, Set<String>> REQUIRED_KEYS = Map.ofEntries(
+            Map.entry("web_announcements", TABLE_COLUMNS.get("web_announcements")),
+            Map.entry("web_preferences", TABLE_COLUMNS.get("web_preferences")),
+            Map.entry("web_training_rules", TABLE_COLUMNS.get("web_training_rules")),
             Map.entry("users", Set.of("id", "student_no", "name", "password_hash", "role", "status")),
             Map.entry("training_sessions", Set.of("id", "title", "training_date", "status")),
             Map.entry("training_participants", Set.of(
@@ -175,7 +189,7 @@ final class BackupSchema {
             required.remove("repair_case_sequences");
             return Set.copyOf(required);
         }
-        return Set.copyOf(RESTORE_TABLE_ORDER);
+        return Set.copyOf(tables(schemaVersion == WEB_SCHEMA_VERSION));
     }
 
     private BackupSchema() {

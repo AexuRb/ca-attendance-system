@@ -26,6 +26,12 @@ import static com.ca.attendance.common.JdbcTime.databaseDate;
 @Repository
 public class AttendanceRepository {
     private final JdbcTemplate jdbc;
+    private boolean web;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void profile(org.springframework.core.env.Environment env) {
+        web = env.matchesProfiles("web");
+    }
 
     private final RowMapper<AttendanceRecord> mapper = (rs, rowNum) -> new AttendanceRecord(
             rs.getLong("id"),
@@ -328,14 +334,14 @@ public class AttendanceRepository {
                     UPDATE attendance_records
                     SET check_in_status = ?, check_in_reviewed_by = ?, check_in_reviewed_at = datetime('now', 'localtime'),
                         check_in_reject_reason = ?, updated_by = ?, updated_at = datetime('now', 'localtime')
-                    WHERE id = ?
+                    WHERE id = ? AND check_in_status = 'PENDING'
                     """, status, reviewerId, reason, reviewerId, recordId);
         } else if ("CHECK_OUT".equals(part)) {
             updated = jdbc.update("""
                     UPDATE attendance_records
                     SET check_out_status = ?, check_out_reviewed_by = ?, check_out_reviewed_at = datetime('now', 'localtime'),
                         check_out_reject_reason = ?, updated_by = ?, updated_at = datetime('now', 'localtime')
-                    WHERE id = ?
+                    WHERE id = ? AND check_out_status = 'PENDING'
                     """, status, reviewerId, reason, reviewerId, recordId);
         } else {
             throw ApiException.badRequest("审核部分只能是 CHECK_IN 或 CHECK_OUT");
@@ -400,7 +406,8 @@ public class AttendanceRepository {
             return "";
         }
         args.add(reviewerId);
-        return " AND ar.user_id <> ?";
+        return " AND ar.user_id <> ?" + (web
+                ? " AND ar.user_id IN (SELECT id FROM users WHERE role='MEMBER')" : "");
     }
 
     private int[] batchApprove(List<Long> ids, long reviewerId, boolean checkIn) {

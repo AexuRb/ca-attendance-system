@@ -1,18 +1,22 @@
 package com.ca.attendance.attendance;
 
+import com.ca.attendance.settings.ReportingPeriod;
+import com.ca.attendance.settings.AcademicCalendar;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.ca.attendance.common.PaginationPolicy;
 import com.ca.attendance.user.UserRepository;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDate;
 import java.util.List;
 
 @RestController
 @RequestMapping("/api/attendance")
 public class AttendanceController {
+    @Autowired(required = false)
+    private AcademicCalendar calendar;
+
     private final AttendanceService attendance;
 
     public AttendanceController(AttendanceService attendance) {
@@ -21,25 +25,25 @@ public class AttendanceController {
 
     @GetMapping
     public List<AttendanceRecord> search(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @ModelAttribute ReportingPeriod period,
             @RequestParam(required = false) String studentNo,
             @RequestParam(required = false) String status
     ) {
-        return attendance.search(from, to, studentNo, status);
+        var dates = period.resolve(calendar, true);
+        return attendance.search(dates.from(), dates.to(), studentNo, status);
     }
 
     @GetMapping("/page")
     public AttendanceRepository.AttendancePage searchPage(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @ModelAttribute ReportingPeriod period,
             @RequestParam(required = false) String studentNo,
             @RequestParam(required = false) String status,
             @RequestParam(defaultValue = "1") int page,
             @RequestParam(defaultValue = PaginationPolicy.DEFAULT_PAGE_SIZE_TEXT) int pageSize,
             @RequestParam(required = false) Long userId
     ) {
-        return attendance.searchPage(from, to, studentNo, status, page, pageSize, userId);
+        var dates = period.resolve(calendar, true);
+        return attendance.searchPage(dates.from(), dates.to(), studentNo, status, page, pageSize, userId);
     }
 
     @GetMapping("/manual-candidates")
@@ -51,10 +55,10 @@ public class AttendanceController {
 
     @GetMapping("/me")
     public List<AttendanceRecord> mine(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to
+            @ModelAttribute ReportingPeriod period
     ) {
-        return attendance.myRecords(from, to);
+        var dates = period.resolve(calendar, true);
+        return attendance.myRecords(dates.from(), dates.to());
     }
 
     @GetMapping("/reviews/pending")

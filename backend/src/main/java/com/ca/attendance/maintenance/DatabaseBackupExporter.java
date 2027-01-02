@@ -26,10 +26,17 @@ final class DatabaseBackupExporter implements BackupTableSource {
             new TableExport("app_settings", "SELECT * FROM app_settings ORDER BY setting_key")
     );
 
+    private final List<TableExport> tables;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
 
     DatabaseBackupExporter(JdbcTemplate jdbc, TransactionTemplate transactions) {
+        this(jdbc, transactions, false);
+    }
+
+    DatabaseBackupExporter(JdbcTemplate jdbc, TransactionTemplate transactions, boolean web) {
+        this.tables = web ? Stream.concat(TABLES.stream(), BackupSchema.WEB_TABLES.stream()
+                .map(table -> new TableExport(table, "SELECT * FROM " + table + " ORDER BY 1"))).toList() : TABLES;
         this.jdbc = jdbc;
         this.transactions = transactions;
     }
@@ -39,7 +46,7 @@ final class DatabaseBackupExporter implements BackupTableSource {
         try {
             transactions.executeWithoutResult(status -> {
                 try {
-                    for (TableExport table : TABLES) {
+                    for (TableExport table : tables) {
                         try (Stream<Map<String, Object>> rows = jdbc.queryForStream(
                                 table.sql(),
                                 new ColumnMapRowMapper()
@@ -57,7 +64,7 @@ final class DatabaseBackupExporter implements BackupTableSource {
     }
 
     List<String> tableNames() {
-        return TABLES.stream().map(TableExport::name).toList();
+        return tables.stream().map(TableExport::name).toList();
     }
 
     private record TableExport(String name, String sql) {
